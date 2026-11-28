@@ -1,8 +1,8 @@
-// Версия 26.48.23 от 29.11.2026
+// Версия 26.48.24 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.23";
+    var PLUGIN_VERSION = "26.48.24";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1577,7 +1577,7 @@
         (document.head || document.body).appendChild(st);
     }
 
-    // полоска свёрнутой панели с кнопкой ">>"
+    // полоска свёрнутой панели: только кнопка ">>" (подпись не нужна, v26.48.24)
     function ensureCollapseStrip() {
         var strip = document.getElementById("collapseStrip");
         if (!strip) {
@@ -1600,13 +1600,6 @@
             btnOpen.style.boxSizing = "border-box";
             strip.appendChild(btnOpen);
 
-            var lbl = document.createElement("span");
-            lbl.id = "collapseLabel";
-            lbl.textContent = "R7 Bridge свёрнут";
-            lbl.style.fontSize = "11px";
-            lbl.style.color    = "#909090";
-            strip.appendChild(lbl);
-
             var panel = document.getElementById("buttons");
             if (panel && panel.parentNode) panel.parentNode.insertBefore(strip, panel.nextSibling);
             else document.body.appendChild(strip);
@@ -1614,28 +1607,48 @@
         return strip;
     }
 
-    // пытается изменить размер окна плагина силами редактора.
-    // Возвращает строку с тем, что сработало (для лога и исследования).
+    // пытается изменить размер окна плагина силами редактора: перебирает
+    // доступные способы, каждый в своём try/catch. Возвращает строку с тем,
+    // что вызвано и какие ошибки получены (для лога и исследования).
     function tryResizePluginWindow(w, h) {
-        var how = "";
-        try {
-            if (window.Asc && window.Asc.plugin && typeof window.Asc.plugin.resize === "function") {
-                window.Asc.plugin.resize(w, h);
-                how = "Asc.plugin.resize";
-            } else if (window.Asc && window.Asc.plugin && typeof window.Asc.plugin.executeMethod === "function") {
-                window.Asc.plugin.executeMethod("Resize", [w, h]);
-                how = "executeMethod(Resize)";
-            } else if (window.Asc && window.Asc.plugin && typeof window.Asc.plugin.executeCommand === "function") {
-                window.Asc.plugin.executeCommand("resize", JSON.stringify({ width: w, height: h }));
-                how = "executeCommand(resize)";
-            }
-        } catch (e) {
-            how = "ошибка: " + e.message;
+        var p = window.Asc && window.Asc.plugin;
+        if (!p) return "";
+        var done = [];
+        function attempt(name, fn) {
+            try { fn(); done.push(name); }
+            catch (e) { done.push(name + ":" + ((e && e.message) ? e.message : "ошибка")); }
         }
-        return how;
+        if (typeof p.resize === "function") {
+            attempt("resize", function () { p.resize(w, h); });
+        }
+        if (typeof p.executeMethod === "function") {
+            attempt("Resize", function () { p.executeMethod("Resize", [w, h]); });
+            attempt("SetFrameSize", function () { p.executeMethod("SetFrameSize", [w, h]); });
+        }
+        if (typeof p.executeCommand === "function") {
+            attempt("executeCommand(resize)", function () {
+                p.executeCommand("resize", JSON.stringify({ width: w, height: h }));
+            });
+        }
+        return done.join("; ");
     }
 
-    // сворачивание: прячем всё, кроме шапки и полоски; пробуем уменьшить окно
+    // сворачивание: прячем всё, включая лог, оставляя только полоску ">>".
+    // Скрытие лога и статуса — inline с приоритетом important: CSS-правило
+    // ensureVisibleStyle() держит их видимыми тоже через !important, обычный
+    // display:none его не перебивает (v26.48.24 — по скриншоту пользователя:
+    // лог оставался чёрным).
+    function hideImportant(el) {
+        if (!el) return;
+        try { el.style.setProperty("display", "none", "important"); }
+        catch (e) { el.style.display = "none"; }
+    }
+    function showImportant(el) {
+        if (!el) return;
+        try { el.style.removeProperty("display"); }
+        catch (e) { el.style.display = ""; }
+    }
+
     function collapsePanel() {
         if (collapsed) return;
         collapsed = true;
@@ -1644,15 +1657,30 @@
         try { document.body.setAttribute("data-r7b-collapsed", "1"); } catch (e) {}
         UI_FULL_H = (window.Asc && window.Asc.plugin && window.Asc.plugin.size &&
                      window.Asc.plugin.size[1]) || 945;
-        var ids = ["buttons", "chkFlattenWrap", "chkHideSysWrap", "gapSettingWrap", "autoSaveSettingWrap"];
-        for (var i = 0; i < ids.length; i++) {
-            var el = document.getElementById(ids[i]);
-            if (el) el.style.display = "none";
-        }
+
+        var hard = ["log", "status"];   // держатся видимыми через !important
+        for (var i = 0; i < hard.length; i++) hideImportant(document.getElementById(hard[i]));
+        var soft = ["buttons", "chkFlattenWrap", "chkHideSysWrap", "gapSettingWrap",
+                    "autoSaveSettingWrap"];
+        for (var j = 0; j < soft.length; j++) hideImportant(document.getElementById(soft[j]));
+
         var strip = document.getElementById("collapseStrip");
         if (strip) strip.style.display = "flex";
+
+        // проба уменьшения окна плагина: что сработало и изменилась ли высота
+        var hBefore = window.innerHeight || 0;
         var how = tryResizePluginWindow(400, Number(BTN_H.replace("px", "")) * 2);
-        log("панель свёрнута" + (how ? " (окно: " + how + ")" : " (окно не изменено — метода нет)"), "sys");
+        setTimeout(function () {
+            var hAfter = window.innerHeight || 0;
+            var line = "collapse: before=" + hBefore + " after=" + hAfter +
+                       " resize=" + (how || "нет метода") +
+                       " api=" + probePluginApis();
+            log("панель свёрнута (" + line + ")", "sys");
+            // проба уходит в лог моста: читается при разборе, работает ли
+            // изменение размера окна из плагина (Rules п.4 — исследование)
+            var ws = window.__r7bridge_ws;
+            if (ws && ws.readyState === WebSocket.OPEN) sendWS(ws, { type: "collapseProbe", text: line }, "sys");
+        }, 700);
     }
 
     // разворачивание: возвращаем статус, лог, чекбоксы и строки настроек
@@ -1662,14 +1690,25 @@
         try { document.body.removeAttribute("data-r7b-collapsed"); } catch (e) {}
         var strip = document.getElementById("collapseStrip");
         if (strip) strip.style.display = "none";
-        var ids = ["buttons", "chkFlattenWrap", "chkHideSysWrap", "gapSettingWrap", "autoSaveSettingWrap"];
-        for (var i = 0; i < ids.length; i++) {
-            var el = document.getElementById(ids[i]);
-            if (el) el.style.display = "";
-        }
+        var ids = ["log", "status", "buttons", "chkFlattenWrap", "chkHideSysWrap",
+                   "gapSettingWrap", "autoSaveSettingWrap"];
+        for (var i = 0; i < ids.length; i++) showImportant(document.getElementById(ids[i]));
         try { styleLog(); } catch (e) {}
         var how = tryResizePluginWindow(400, UI_FULL_H || 945);
         log("панель развёрнута" + (how ? " (окно: " + how + ")" : " (окно не изменено — метода нет)"), "sys");
+    }
+
+    // какие способы изменения размера доступны в этой сборке Р7 (для лога/исследования)
+    function probePluginApis() {
+        var p = window.Asc && window.Asc.plugin;
+        if (!p) return "Asc.plugin нет";
+        var parts = [];
+        parts.push("resize=" + (typeof p.resize));
+        parts.push("executeMethod=" + (typeof p.executeMethod));
+        parts.push("executeCommand=" + (typeof p.executeCommand));
+        if (p.size) parts.push("size=" + p.size.join("x"));
+        if (p.frameContentOrigin) parts.push("frameOrigin=да");
+        return parts.join(",");
     }
 
     // применяет/снимает скрытие системных строк: класс на контейнере лога
@@ -2170,3 +2209,18 @@
 //   Docs_r7_api_research_PluginWindowResize_2026-11-29.md).
 //   (7) Новый сервисный запрос Plugin get_autosave — период автосохранения,
 //   которым плагин реально руководствуется (0 — выключено).
+// 26.48.24 (2026.11.29): доработка свёрнутой панели по скриншоту пользователя.
+//   (1) Лог и строка статуса больше не остаются на экране: ensureVisibleStyle()
+//   держит их видимыми через !important, поэтому скрытие идёт inline-стилем с
+//   приоритетом important (hideImportant/showImportant, setProperty/removeProperty).
+//   Раньше обычный display:none проигрывал правилу !important — чёрное окно лога
+//   оставалось на месте.
+//   (2) С полоски свёрнутой панели убрана подпись «R7 Bridge свёрнут» — осталась
+//   только кнопка ">>" (по заданию пользователя).
+//   (3) Изменение размера окна плагина пробуется последовательно несколькими
+//   способами (Asc.plugin.resize, executeMethod("Resize"), executeMethod("SetFrameSize"),
+//   executeCommand("resize")); каждый вызов в своём try/catch, результат — строкой.
+//   (4) Diagnostic: через 700 мс после сворачивания в лог плагина и в лог моста
+//   уходит строка "collapse: before=<высота> after=<высота> resize=<что вызвано>
+//   api=<какие методы есть>" (WS-сообщение type:"collapseProbe") — по ней видно,
+//   изменился ли размер окна и какой способ доступен в сборке Р7.
