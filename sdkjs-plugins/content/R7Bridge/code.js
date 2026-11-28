@@ -1,8 +1,8 @@
-// Версия 26.48.22 от 25.11.2026
+// Версия 26.48.23 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.22";
+    var PLUGIN_VERSION = "26.48.23";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -26,6 +26,26 @@
     var GAP_DEFAULT_SEC = 5;
     var GAP_STORE_KEY = "r7bridgeMinGap";
     var minGapSec = GAP_DEFAULT_SEC;
+
+    // АВТОСОХРАНЕНИЕ (v26.48.23): период автосохранения документа, сек.
+    // 0 — автосохранение выключено; 1..600 — интервал таймера. Начальное
+    // значение 10 (дальше меняется вручную кнопкой Save и живёт в файле
+    // настроек моста). Источники при загрузке те же, что у minGapSec:
+    // 1) файл настроек моста (GET /settings — ключ AutoSaveSec),
+    // 2) localStorage (запасной вариант),
+    // 3) дефолт AUTOSAVE_DEFAULT_SEC.
+    var AUTOSAVE_DEFAULT_SEC = 10;
+    var AUTOSAVE_MAX_SEC = 600;
+    var AUTOSAVE_STORE_KEY = "r7bridgeAutoSave";
+    var autoSaveSec = AUTOSAVE_DEFAULT_SEC;
+    var autoSaveTimer = null;   // идентификатор setInterval таймера автосохранения
+    var autoSaveBusy = false;   // идёт сохранение — новый тик пропускается
+    var execBusy = false;       // в документе исполняется команда — сохранение ждёт
+
+    // СОСТОЯНИЕ СВОРАЧИВАНИЯ ПАНЕЛИ (v26.48.23): false — обычный вид,
+    // true — панель свёрнута в полоску с кнопкой ">>". Работа плагина
+    // (связь, приём команд, таймеры) при сворачивании не прерывается.
+    var collapsed = false;
 
     // время последней ПРИНЯТОЙ команды (мс epoch). Игнорируемые команды
     // отсчёт НЕ сбрасывают. 0 — команда ещё не приходила.
@@ -811,6 +831,11 @@
         } else if (name === "get_min_gap") {
             sendResult("plugin", true, requestId,
                        { ok: true, info: "минимальное время между командами: " + minGapSec + " сек", value: minGapSec });
+        } else if (name === "get_autosave") {
+            // v26.48.23: период автосохранения, которым плагин реально
+            // руководствуется (0 — автосохранение выключено)
+            sendResult("plugin", true, requestId,
+                       { ok: true, info: "автосохранение: " + autoSaveSec + " сек", value: autoSaveSec });
         } else if (name === "get_doc_name") {
             // v26.48.13: свежее имя документа (getDocName — callCommand,
             // Api.GetFullName). Имя запоминается в currentDocName и сразу
@@ -869,12 +894,14 @@
             log("исполнитель запущен, код: " + code, "sys");
 
             var answered = false; // флаг: ответ уже получен (или уходит по таймауту)
+            execBusy = true;      // у плагина один слот исполнения (v26.48.23)
 
             // таймаут: если callCommand вообще не вызвал callback — фиксируем сбой,
             // иначе команда висела бы молча без всякого ответа
             var timer = setTimeout(function () {
                 if (answered) return;
                 answered = true;
+                execBusy = false;
                 log("команда не удалась: callback не пришёл за " + (EXEC_TIMEOUT_MS / 1000) +
                     " сек — документ не вернул результат (requestId: " + (requestId || "нет") + ")", "syserr");
                 sendResult("r7command", false, requestId,
@@ -885,6 +912,7 @@
             window.Asc.plugin.callCommand(fn, false, true, function (res) { // isCalculate=true: без него callback получает undefined
                 if (answered) return; // ответ уже уходит таймаутом — дубль не пишем
                 answered = true;
+                execBusy = false;
                 clearTimeout(timer);
                 // Исполнитель возвращает СТРОКУ (JSON) — распаковываем её.
                 // Если пришёл не-JSON — фиксируем как сбой с полным содержимым.
@@ -917,6 +945,7 @@
             });
         } catch (e) {
             // ошибка при запуске исполнителя: сообщение + стек целиком
+            execBusy = false;
             log("ошибка запуска исполнителя: " + e.message +
                 "; stack: " + (e.stack || "нет"), "syserr");
             sendResult("r7command", false, requestId,
@@ -1068,15 +1097,20 @@
     //   POST /settings — плагин отдаёт {"minGapSec": N}, мост пишет в файл.
     // Запасной путь (если мост/эндпоинт недоступен): localStorage браузера.
 
-    // применяет текущее значение minGapSec к полю ввода (если оно уже создано)
-    function applyGapToField() {
-        var inp = document.getElementById("gapInput");
-        if (inp) inp.value = String(minGapSec);
+    // применяет текущие значения настроек к полям ввода (если они созданы):
+    // пауза между командами и период автосохранения
+    function applySettingsToFields() {
+        var inpG = document.getElementById("gapInput");
+        if (inpG) inpG.value = String(minGapSec);
+        var inpA = document.getElementById("autoSaveInput");
+        if (inpA) inpA.value = String(autoSaveSec);
     }
+    function applyGapToField() { applySettingsToFields(); }
 
-    // загрузка настройки из файла моста: GET /settings. Успех — значение
-    // применяется к minGapSec и полю, логируется. Файла нет или мост молчит —
-    // остаётся значение из localStorage/дефолта, ошибка фиксируется в логе.
+    // загрузка настроек из файла моста: GET /settings. Успех — значения
+    // minGapSec и AutoSaveSec применяются к переменным и полям, таймер
+    // автосохранения перезапускается. Файла нет или мост молчит — остаются
+    // значения из localStorage/дефолта, ошибка фиксируется в логе.
     function loadGapFromBridge() {
         fetch(BRIDGE_HTTP + "/settings", {
             headers: { "X-Proxy-Token-R7": currentToken() },
@@ -1087,47 +1121,57 @@
             var v = parseInt(data && data.minGapSec, 10);
             if (!isNaN(v) && v >= 0) {
                 minGapSec = v;
-                applyGapToField();
-                log("настройка загружена из файла моста: минимальное время между командами = " +
-                    minGapSec + " сек", "sys");
             } else {
                 log("файл настроек моста прочитан, но minGapSec в нём нет — осталось " +
                     minGapSec + " сек", "syserr");
             }
+            var a = parseInt(data && data.AutoSaveSec, 10);
+            if (!isNaN(a) && a >= 0 && a <= AUTOSAVE_MAX_SEC) {
+                autoSaveSec = a;
+            } else {
+                log("файл настроек моста прочитан, но AutoSaveSec в нём нет — осталось " +
+                    autoSaveSec + " сек", "sys");
+            }
+            applySettingsToFields();
+            restartAutoSave();
+            log("настройки загружены из файла моста: минимальное время между командами = " +
+                minGapSec + " сек, автосохранение = " + autoSaveSec + " сек", "sys");
         })
         .catch(function (e) {
             log("файл настроек моста недоступен (" + e.message +
-                ") — настройка взята из localStorage/по умолчанию: " + minGapSec + " сек", "syserr");
+                ") — настройки взяты из localStorage/по умолчанию: пауза " + minGapSec +
+                " сек, автосохранение " + autoSaveSec + " сек", "syserr");
+            restartAutoSave();
         });
     }
 
-    // запись настройки в файл моста: POST /settings с телом {"minGapSec": N}.
-    // Успех — подтверждение в логе. Неудача — настройка продолжает жить
-    // в localStorage до следующей попытки.
+    // запись настроек в файл моста: POST /settings с телом
+    // {"minGapSec": N, "AutoSaveSec": M}. Мост пишет оба ключа слиянием.
+    // Неудача — настройки продолжают жить в localStorage и в памяти.
     function saveGapToBridge() {
         fetch(BRIDGE_HTTP + "/settings", {
             method: "POST",
             headers: { "X-Proxy-Token-R7": currentToken(), "Content-Type": "application/json" },
-            body: JSON.stringify({ minGapSec: minGapSec })
+            body: JSON.stringify({ minGapSec: minGapSec, AutoSaveSec: autoSaveSec })
         })
         .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
         .then(function (data) {
-            log("настройка записана в файл моста: минимальное время между командами = " +
-                minGapSec + " сек", "sys");
+            log("настройки записаны в файл моста: минимальное время между командами = " +
+                minGapSec + " сек, автосохранение = " + autoSaveSec + " сек", "sys");
         })
         .catch(function (e) {
             log("запись в файл моста не удалась: " + e.message +
-                " — настройка действует до перезагрузки (localStorage)", "syserr");
+                " — настройки действуют до перезагрузки (localStorage)", "syserr");
         });
     }
 
     // дублирующие надписи внутри страницы скрываем целиком,
     // разделительные линии (hr) тоже убираем.
-    // кнопки наших id (btnConnect/btnDisconnect/btnTest/btnClear) не прячем никогда —
-    // раньше разметочная кнопка "Подключиться" с id btnConnect пряталась по тексту
+    // кнопки наших id не прячем никогда
     function fixHeaders() {
         try {
-            var keepIds = { btnConnect: 1, btnDisconnect: 1, btnTest: 1, btnClear: 1 };
+            var keepIds = { btnConnect: 1, btnDisconnect: 1, btnTest: 1, btnClear: 1,
+                            btnSave: 1, btnCollapse: 1, btnExpand: 1 };
             var els = document.querySelectorAll("body *");
             for (var i = 0; i < els.length; i++) {
                 var el = els[i];
@@ -1145,17 +1189,19 @@
         } catch (e) {}
     }
 
-    // 4 кнопки в один ряд — ON / OFF / Test / Clear.
-    // Ряд — flex-контейнер во всю ширину окна лога: у каждой кнопки равная доля,
-    // сумма ширин кнопок и трёх промежутков равна ширине ряда (= окну лога).
-    // Если кнопок нет в разметке — создаём их сами с обработчиками.
-    // Панель кнопок — первый элемент окна (заголовок внутри страницы удалён),
-    // дальше идут строка статуса и окно лога.
+    // Кнопки шапки (v26.48.23) — один ряд во всю ширину формы:
+    // On / Off / Test / Clear / Save / <<. Все кнопки одинакового размера,
+    // равные доли ширины (flex 1 1 0), единая высота BTN_H.
+    // Save — сохранение настроек (перенесён из строки настроек), << —
+    // сворачивание панели в полоску. Если кнопок нет в разметке —
+    // создаём их сами с обработчиками.
     function ensureButtons() {
         var btnOn    = document.getElementById("btnConnect");
         var btnOff   = document.getElementById("btnDisconnect");
         var btnTest  = document.getElementById("btnTest");
         var btnClear = document.getElementById("btnClear");
+        var btnSave  = document.getElementById("btnSave");
+        var btnCol   = document.getElementById("btnCollapse");
 
         // панель кнопок — во всю ширину окна, первая в окне:
         // вставляем перед строкой статуса, если она есть, иначе первым элементом
@@ -1173,12 +1219,12 @@
             else if (body) body.appendChild(panel);
         }
 
-        // выравнивание по левому краю: левая кромка ON совпадает с краем окна
+        // выравнивание по левому краю: левая кромка On совпадает с краем окна
         panel.style.marginLeft = "0";
         panel.style.alignSelf  = "flex-start";
         panel.style.textAlign  = "left";
 
-        // ряд кнопок: flex, без переносов, ровно 3 промежутка между 4 кнопками
+        // ряд кнопок: flex, без переносов, кнопки занимают всю ширину формы
         var row = document.getElementById("btnRow");
         if (!row) {
             row = document.createElement("div");
@@ -1187,10 +1233,11 @@
             row.style.flexWrap   = "nowrap";
             row.style.alignItems = "stretch";
             row.style.gap        = BTN_GAP;
-            row.style.width      = "85%";
+            row.style.width      = "100%";
             row.style.boxSizing  = "border-box";
             panel.appendChild(row);
         }
+        row.style.width = "100%";
 
         function mkBtn(id, text, fn) {
             var b = document.createElement("button");
@@ -1200,21 +1247,19 @@
             return b;
         }
 
-        if (!btnOn)    btnOn    = mkBtn("btnConnect",    "ON",    connect);
-        if (!btnOff)   btnOff   = mkBtn("btnDisconnect", "OFF",   disconnect);
+        if (!btnOn)    btnOn    = mkBtn("btnConnect",    "On",    connect);
+        if (!btnOff)   btnOff   = mkBtn("btnDisconnect", "Off",   disconnect);
         if (!btnTest)  btnTest  = mkBtn("btnTest",       "Test",  checkStatus);
         if (!btnClear) btnClear = mkBtn("btnClear",      "Clear", clearLog);
+        if (!btnSave)  btnSave  = mkBtn("btnSave",       "Save",  saveSettings);
+        if (!btnCol)   btnCol   = mkBtn("btnCollapse",   "<<",    collapsePanel);
 
-        // порядок в ряду: ON, OFF, Test, Clear — ON слева от OFF
-        var order = [btnOn, btnOff, btnTest, btnClear];
+        var order = [btnOn, btnOff, btnTest, btnClear, btnSave, btnCol];
         for (var i = 0; i < order.length; i++) {
             if (order[i].parentNode !== row) row.appendChild(order[i]);
         }
 
         // равная ширина и ЕДИНАЯ ВЫСОТА: каждая кнопка — равная доля ряда
-        // (окна лога); высота фиксирована BTN_H = высоте поля интервала (v26.48.8).
-        // Паддинг 1px по вертикали: при высоте 20px контент 16px — текст 13px
-        // не обрезается
         for (var j = 0; j < order.length; j++) {
             var b = order[j];
             b.style.flex       = "1 1 0";
@@ -1227,18 +1272,24 @@
             b.style.whiteSpace = "nowrap";
             b.style.boxSizing  = "border-box";
         }
-        btnOn.textContent    = "ON";
-        btnOff.textContent   = "OFF";
-        btnTest.textContent  = "TEST";
-        btnClear.textContent = "CLEAR";
+        btnOn.textContent    = "On";
+        btnOff.textContent   = "Off";
+        btnTest.textContent  = "Test";
+        btnClear.textContent = "Clear";
+        btnSave.textContent  = "Save";
+        btnCol.textContent   = "<<";
         btnOn.style.display    = "block";
         btnOff.style.display   = "block";
         btnTest.style.display  = "block";
         btnClear.style.display = "block";
+        btnSave.style.display  = "block";
+        btnCol.style.display   = "block";
         btnOn.onclick    = connect;
         btnOff.onclick   = disconnect;
         btnTest.onclick  = checkStatus;
         btnClear.onclick = clearLog;
+        btnSave.onclick  = saveSettings;
+        btnCol.onclick   = collapsePanel;
     }
 
     // единая отрисовка чекбокса: два одинаковых по стилю под окном лога —
@@ -1308,100 +1359,317 @@
             if (exH) anchor = exH;
         }
 
-        // строка настройки "минимальное время между командами" — после чекбокса
-        // hideSys: лейбл + текстовое поле (только целые неотрицательные цифры)
-        // + кнопка Save справа от поля. Значение действует на приём команд
-        // в routeMessage; сохранение — в файл моста (Save) + localStorage (запас).
-        if (!document.getElementById("gapSettingWrap")) {
-            var wrapG = document.createElement("div");
-            wrapG.id = "gapSettingWrap";
-            wrapG.style.display    = "flex";
-            wrapG.style.alignItems = "center";
-            wrapG.style.justifyContent = "flex-start"; // всё прижато влево, без растяжения (v26.48.7)
-            wrapG.style.flexWrap  = "nowrap"; // всё строго в одну строку (v26.48.8)
-            wrapG.style.gap        = BTN_GAP; // зазор между лейблом и полем — ровно как между кнопками
-            wrapG.style.margin     = "0 0 4px 2px";
+        // строки настроек под чекбоксами (v26.48.23):
+        //   "Мин между командами, сек:" — пауза между принимаемыми командами;
+        //   "Авто сохранение, сек:" — период автосохранения документа (0 — выкл).
+        // Кнопка Save переехала в шапку (ensureButtons): она сохраняет ОБЕ
+        // настройки сразу. Поля — только цифры, ширина под нужное число знаков.
+        function mkSettingRow(wrapId, labelText, inputId, value, maxLen, widthCh) {
+            var wrap = document.createElement("div");
+            wrap.id = wrapId;
+            wrap.style.display        = "flex";
+            wrap.style.alignItems     = "center";
+            wrap.style.justifyContent = "flex-start";
+            wrap.style.flexWrap       = "nowrap";
+            wrap.style.gap            = BTN_GAP;
+            wrap.style.margin         = "0 0 4px 2px";
 
-            var lblG = document.createElement("span");
-            lblG.textContent = "мин. сек между командами:"; // короткая надпись (v26.48.8)
-            lblG.style.fontSize   = "11px";
-            lblG.style.lineHeight = "1.4";
-            lblG.style.color      = "#333";
-            lblG.style.margin  = "0"; // зазор задаёт gap контейнера, не отступ
-            lblG.style.padding = "0"; // внешние стили темы могут добавлять паддинг — гасим (v26.48.7)
-            lblG.style.flex    = "0 0 auto"; // не растягивается и не отталкивает поле (v26.48.7)
-            lblG.style.whiteSpace = "nowrap"; // не переносится — строка всегда одна (v26.48.8)
-            wrapG.appendChild(lblG);
+            var lbl = document.createElement("span");
+            lbl.textContent = labelText;
+            lbl.style.fontSize   = "11px";
+            lbl.style.lineHeight = "1.4";
+            lbl.style.color      = "#333";
+            lbl.style.margin     = "0";
+            lbl.style.padding    = "0";
+            lbl.style.flex       = "0 0 auto";
+            lbl.style.whiteSpace = "nowrap";
+            wrap.appendChild(lbl);
 
-            var inpG = document.createElement("input");
-            inpG.id = "gapInput";
-            inpG.type = "text";
-            inpG.value = String(minGapSec);
-            inpG.maxLength = "2";      // максимум 60 сек — два символа (v26.48.7)
-            inpG.style.width    = "3ch";   // узкое поле под два символа (v26.48.7)
-            inpG.style.height   = BTN_H;   // высота = высоте кнопки Save и всех кнопок (v26.48.8)
-            inpG.style.fontSize = "11px";
-            inpG.style.padding  = "2px 0"; // без левого паддинга: зазор только от gap контейнера
-            inpG.style.margin   = "0";     // без собственных отступов: зазор задаёт только gap контейнера
-            inpG.style.minWidth  = "0";    // внешние стили могут задавать min-width — гасим
-            inpG.style.textAlign = "left"; // цифры у левой кромки — визуально ближе к лейблу
-            inpG.style.flex      = "0 0 auto"; // не растягивается (v26.48.7)
-            inpG.style.boxSizing = "border-box";
-            // фильтр ввода: только цифры (0-9), максимум 2 знака (до 60 сек).
-            // Буквы, минус, точка и прочее вырезаются прямо при вводе.
-            inpG.oninput = function () {
-                var v = String(inpG.value).replace(/\D+/g, "");
-                if (v.length > 4) v = v.slice(0, 4);
-                if (inpG.value !== v) inpG.value = v;
+            var inp = document.createElement("input");
+            inp.id = inputId;
+            inp.type = "text";
+            inp.value = String(value);
+            inp.maxLength = String(maxLen);
+            inp.style.width     = widthCh;
+            inp.style.height    = BTN_H;
+            inp.style.fontSize  = "11px";
+            inp.style.padding   = "2px 0";
+            inp.style.margin    = "0";
+            inp.style.minWidth  = "0";
+            inp.style.textAlign = "left";
+            inp.style.flex      = "0 0 auto";
+            inp.style.boxSizing = "border-box";
+            // фильтр ввода: только цифры, не длиннее maxLen
+            inp.oninput = function () {
+                var v = String(inp.value).replace(/\D+/g, "");
+                if (v.length > maxLen) v = v.slice(0, maxLen);
+                if (inp.value !== v) inp.value = v;
             };
-            wrapG.appendChild(inpG);
+            wrap.appendChild(inp);
+            return wrap;
+        }
 
-            var btnG = document.createElement("button");
-            btnG.id = "gapSaveBtn";
-            btnG.textContent = "Save";
-            btnG.style.fontSize  = "11px";
-            btnG.style.padding   = "2px 10px";
-            // зазор до поля задаёт gap контейнера (BTN_GAP, как между кнопками
-            // ряда); собственный отступ кнопки убран, высота — единая BTN_H (v26.48.3)
-            btnG.style.margin    = "0";
-            btnG.style.height    = BTN_H;
-            btnG.style.boxSizing = "border-box";
-            btnG.style.whiteSpace = "nowrap";
-            btnG.onclick = saveGap;
-            wrapG.appendChild(btnG);
-
+        if (!document.getElementById("gapSettingWrap")) {
+            var wrapG = mkSettingRow("gapSettingWrap", "Мин между командами, сек:",
+                                     "gapInput", minGapSec, 2, "3ch");
             if (anchor.parentNode) anchor.parentNode.insertBefore(wrapG, anchor.nextSibling);
             else document.body.appendChild(wrapG);
+            anchor = wrapG;
+        } else {
+            var exG = document.getElementById("gapSettingWrap");
+            if (exG) anchor = exG;
+        }
+
+        // автосохранение — самая нижняя строка панели (v26.48.23)
+        if (!document.getElementById("autoSaveSettingWrap")) {
+            var wrapA = mkSettingRow("autoSaveSettingWrap", "Авто сохранение, сек:",
+                                     "autoSaveInput", autoSaveSec, 3, "4ch");
+            if (anchor.parentNode) anchor.parentNode.insertBefore(wrapA, anchor.nextSibling);
+            else document.body.appendChild(wrapA);
         }
     }
 
-    // сохранение настройки минимального времени между командами:
-    // читает поле, проверяет на целое неотрицательное, применяет, пишет
-    // в localStorage (запасной вариант) и отправляет мосту POST /settings —
-    // мост записывает значение в R7Bridge.json на диске. При некорректном
-    // значении — сброс поля на действующее значение и запись в лог.
-    function saveGap() {
-        var inp = document.getElementById("gapInput");
-        if (!inp) return;
-        var v = parseInt(inp.value, 10);
-        if (isNaN(v) || v < 0) {
-            log("сохранение не выполнено: значение пустое или некорректное (только целые, 0 и больше)", "syserr");
-            inp.value = String(minGapSec);
+    // сохранение настроек по кнопке Save из шапки: читает ОБА поля,
+    // проверяет значения (пауза — целое 0 и больше; автосохранение — целое
+    // 0..600), применяет, пишет в localStorage (запасной вариант), перезапускает
+    // таймер автосохранения и отправляет мосту POST /settings — мост пишет
+    // значения в R7Bridge.json на диске. При некорректном значении — сброс
+    // поля на действующее значение и запись в лог, сохранение не выполняется.
+    function saveSettings() {
+        var inpG = document.getElementById("gapInput");
+        var inpA = document.getElementById("autoSaveInput");
+        if (!inpG || !inpA) return;
+
+        var g = parseInt(inpG.value, 10);
+        if (isNaN(g) || g < 0) {
+            log("сохранение не выполнено: «Мин между командами» пустое или некорректное (только целые, 0 и больше)", "syserr");
+            inpG.value = String(minGapSec);
             return;
         }
-        minGapSec = v;
-        try { localStorage.setItem(GAP_STORE_KEY, String(minGapSec)); } catch (e) { /* хранилище недоступно */ }
+        var a = parseInt(inpA.value, 10);
+        if (isNaN(a) || a < 0 || a > AUTOSAVE_MAX_SEC) {
+            log("сохранение не выполнено: «Авто сохранение» должно быть целым от 0 до " +
+                AUTOSAVE_MAX_SEC + " сек", "syserr");
+            inpA.value = String(autoSaveSec);
+            return;
+        }
+
+        minGapSec = g;
+        autoSaveSec = a;
+        try {
+            localStorage.setItem(GAP_STORE_KEY, String(minGapSec));
+            localStorage.setItem(AUTOSAVE_STORE_KEY, String(autoSaveSec));
+        } catch (e) { /* хранилище недоступно */ }
+        restartAutoSave();
         saveGapToBridge();
     }
 
-    // загрузка сохранённой настройки при старте (первый, быстрый источник):
-    // если в localStorage есть корректное целое неотрицательное — берём его,
-    // иначе остаётся значение по умолчанию (GAP_DEFAULT_SEC).
+    // обратная совместимость имени: прежняя кнопка Save вызывала saveGap
+    function saveGap() { saveSettings(); }
+
+    // загрузка сохранённых настроек при старте (первый, быстрый источник):
+    // если в localStorage есть корректные целые — берутся они, иначе остаются
+    // значения по умолчанию (GAP_DEFAULT_SEC / AUTOSAVE_DEFAULT_SEC).
     function loadGapSetting() {
         try {
             var v = parseInt(localStorage.getItem(GAP_STORE_KEY), 10);
             if (!isNaN(v) && v >= 0) minGapSec = v;
-        } catch (e) { /* хранилище недоступно — значение по умолчанию */ }
+            var a = parseInt(localStorage.getItem(AUTOSAVE_STORE_KEY), 10);
+            if (!isNaN(a) && a >= 0 && a <= AUTOSAVE_MAX_SEC) autoSaveSec = a;
+        } catch (e) { /* хранилище недоступно — значения по умолчанию */ }
+    }
+
+// ===== АВТОСОХРАНЕНИЕ ДОКУМЕНТА (v26.48.23) =====
+    // Зачем: если документ долго не активен, редактор показывает диалог
+    // «Документ длительное время не редактировался, перезагрузите документ».
+    // Периодическое сохранение из плагина снимает эту ситуацию.
+    // Как сохраняем (см. исследование Docs_r7_api_research_Сохранение_облачного_
+    // документа_2026-11-25.md): Api.asc_Save() запускает полный forceSave
+    // (onForceSave start -> success, ~7 с); Api.Save() — запасной вариант,
+    // если asc_Save в этой сборке нет. Вызов идёт через callCommand в контексте
+    // документа, потому что плагин в песочнице Api не видит.
+
+    // остановка таймера автосохранения
+    function stopAutoSave() {
+        if (autoSaveTimer) {
+            clearInterval(autoSaveTimer);
+            autoSaveTimer = null;
+        }
+    }
+
+    // (пере)запуск таймера по текущему значению autoSaveSec: 0 — таймер
+    // выключен, больше нуля — сохранение раз в N секунд. Вызывается после
+    // загрузки настроек, после Save и при старте плагина.
+    function restartAutoSave() {
+        stopAutoSave();
+        if (autoSaveSec > 0) {
+            autoSaveTimer = setInterval(autoSaveTick, autoSaveSec * 1000);
+            log("автосохранение включено: каждые " + autoSaveSec + " сек", "sys");
+        } else {
+            log("автосохранение выключено (0 сек)", "sys");
+        }
+    }
+
+    // один тик автосохранения: если в документе уже исполняется команда или
+    // идёт предыдущее сохранение — тик пропускается (у плагина один слот
+    // исполнения). Иначе в контексте документа вызывается Api.asc_Save()
+    // (запасной — Api.Save()); результат пишется в лог как сервисная строка.
+    function autoSaveTick() {
+        if (autoSaveBusy || execBusy) {
+            log("автосохранение: пропуск (занят исполнитель или идёт сохранение)", "sys");
+            return;
+        }
+        if (!window.Asc || !window.Asc.plugin || !window.Asc.plugin.callCommand) {
+            log("автосохранение: callCommand недоступен — сохранение не выполнено", "syserr");
+            return;
+        }
+        autoSaveBusy = true;
+        var done = false;
+        var finish = function (text, kind) {
+            if (done) return;
+            done = true;
+            autoSaveBusy = false;
+            log("автосохранение: " + text, kind || "sys");
+        };
+        var timer = setTimeout(function () {
+            finish("документ не ответил за " + (EXEC_TIMEOUT_MS / 1000) + " сек — сохранение не подтверждено", "syserr");
+        }, EXEC_TIMEOUT_MS);
+        try {
+            var fn = new Function(
+                "try {" +
+                "  if (typeof Api.asc_Save === 'function') { Api.asc_Save(); return 'asc_Save'; }" +
+                "  Api.Save(); return 'Save';" +
+                "} catch (e) { return 'error: ' + String(e && e.message ? e.message : e); }");
+            window.Asc.plugin.callCommand(fn, false, true, function (res) {
+                clearTimeout(timer);
+                var r = String(res);
+                if (r.indexOf("error:") === 0) finish("ошибка сохранения — " + r, "syserr");
+                else if (r === "asc_Save" || r === "Save") finish("документ сохранён (" + r + ")");
+                else finish("ответ документа: " + r);
+            });
+        } catch (e) {
+            clearTimeout(timer);
+            finish("сбой запуска сохранения: " + e.message, "syserr");
+        }
+    }
+
+// ===== СВОРАЧИВАНИЕ ПАНЕЛИ (v26.48.23) =====
+    // Кнопка "<<" в шапке прячет статус, лог, чекбоксы и строки настроек —
+    // остаётся полоска с кнопкой ">>". Связь с мостом, приём команд, таймер
+    // автосохранения и монитор сохранения продолжают работать: сворачивание
+    // только освобождает место на экране документа.
+    // Дополнительно пробуем уменьшить само окно плагина средствами редактора
+    // (если такой метод есть в сборке); нет метода — окно остаётся прежнего
+    // размера, панель сворачивается внутри него.
+
+    var UI_FULL_H = 0; // высота несвёрнутой панели (для возврата размера окна)
+
+    // стиль свёрнутого состояния: окно лога и строка статуса скрываются
+    // правилом с !important — ensureVisibleStyle() держит их видимыми через
+    // !important, обычный inline display:none его не перекрывает
+    function ensureCollapseStyle() {
+        if (document.getElementById("collapseStyle")) return;
+        var st = document.createElement("style");
+        st.id = "collapseStyle";
+        st.textContent =
+            "body[data-r7b-collapsed=\"1\"] #log, body[data-r7b-collapsed=\"1\"] #status " +
+            "{ display: none !important; }";
+        (document.head || document.body).appendChild(st);
+    }
+
+    // полоска свёрнутой панели с кнопкой ">>"
+    function ensureCollapseStrip() {
+        var strip = document.getElementById("collapseStrip");
+        if (!strip) {
+            strip = document.createElement("div");
+            strip.id = "collapseStrip";
+            strip.style.display    = "none";
+            strip.style.alignItems = "center";
+            strip.style.gap        = BTN_GAP;
+            strip.style.width      = "100%";
+            strip.style.boxSizing  = "border-box";
+            strip.style.margin     = "0";
+
+            var btnOpen = document.createElement("button");
+            btnOpen.id = "btnExpand";
+            btnOpen.textContent = ">>";
+            btnOpen.onclick = expandPanel;
+            btnOpen.style.height    = BTN_H;
+            btnOpen.style.fontSize  = "13px";
+            btnOpen.style.padding   = "1px 10px";
+            btnOpen.style.boxSizing = "border-box";
+            strip.appendChild(btnOpen);
+
+            var lbl = document.createElement("span");
+            lbl.id = "collapseLabel";
+            lbl.textContent = "R7 Bridge свёрнут";
+            lbl.style.fontSize = "11px";
+            lbl.style.color    = "#909090";
+            strip.appendChild(lbl);
+
+            var panel = document.getElementById("buttons");
+            if (panel && panel.parentNode) panel.parentNode.insertBefore(strip, panel.nextSibling);
+            else document.body.appendChild(strip);
+        }
+        return strip;
+    }
+
+    // пытается изменить размер окна плагина силами редактора.
+    // Возвращает строку с тем, что сработало (для лога и исследования).
+    function tryResizePluginWindow(w, h) {
+        var how = "";
+        try {
+            if (window.Asc && window.Asc.plugin && typeof window.Asc.plugin.resize === "function") {
+                window.Asc.plugin.resize(w, h);
+                how = "Asc.plugin.resize";
+            } else if (window.Asc && window.Asc.plugin && typeof window.Asc.plugin.executeMethod === "function") {
+                window.Asc.plugin.executeMethod("Resize", [w, h]);
+                how = "executeMethod(Resize)";
+            } else if (window.Asc && window.Asc.plugin && typeof window.Asc.plugin.executeCommand === "function") {
+                window.Asc.plugin.executeCommand("resize", JSON.stringify({ width: w, height: h }));
+                how = "executeCommand(resize)";
+            }
+        } catch (e) {
+            how = "ошибка: " + e.message;
+        }
+        return how;
+    }
+
+    // сворачивание: прячем всё, кроме шапки и полоски; пробуем уменьшить окно
+    function collapsePanel() {
+        if (collapsed) return;
+        collapsed = true;
+        ensureCollapseStyle();
+        ensureCollapseStrip();
+        try { document.body.setAttribute("data-r7b-collapsed", "1"); } catch (e) {}
+        UI_FULL_H = (window.Asc && window.Asc.plugin && window.Asc.plugin.size &&
+                     window.Asc.plugin.size[1]) || 945;
+        var ids = ["buttons", "chkFlattenWrap", "chkHideSysWrap", "gapSettingWrap", "autoSaveSettingWrap"];
+        for (var i = 0; i < ids.length; i++) {
+            var el = document.getElementById(ids[i]);
+            if (el) el.style.display = "none";
+        }
+        var strip = document.getElementById("collapseStrip");
+        if (strip) strip.style.display = "flex";
+        var how = tryResizePluginWindow(400, Number(BTN_H.replace("px", "")) * 2);
+        log("панель свёрнута" + (how ? " (окно: " + how + ")" : " (окно не изменено — метода нет)"), "sys");
+    }
+
+    // разворачивание: возвращаем статус, лог, чекбоксы и строки настроек
+    function expandPanel() {
+        if (!collapsed) return;
+        collapsed = false;
+        try { document.body.removeAttribute("data-r7b-collapsed"); } catch (e) {}
+        var strip = document.getElementById("collapseStrip");
+        if (strip) strip.style.display = "none";
+        var ids = ["buttons", "chkFlattenWrap", "chkHideSysWrap", "gapSettingWrap", "autoSaveSettingWrap"];
+        for (var i = 0; i < ids.length; i++) {
+            var el = document.getElementById(ids[i]);
+            if (el) el.style.display = "";
+        }
+        try { styleLog(); } catch (e) {}
+        var how = tryResizePluginWindow(400, UI_FULL_H || 945);
+        log("панель развёрнута" + (how ? " (окно: " + how + ")" : " (окно не изменено — метода нет)"), "sys");
     }
 
     // применяет/снимает скрытие системных строк: класс на контейнере лога
@@ -1469,9 +1737,11 @@
         ensureButtons();
         ensureCheckboxes();
         applyHideSys();
+        restartAutoSave();   // таймер автосохранения по локальному значению (сеть уточнит)
         loadGapFromBridge(); // 2) файл моста — перекроет localStorage, если есть
         log("загружен, версия модуля: " + PLUGIN_VERSION, "sys");
         log("минимальное время между командами: " + minGapSec + " сек (localStorage/дефолт; файл моста уточнит)", "sys");
+        log("автосохранение: " + autoSaveSec + " сек (localStorage/дефолт; файл моста уточнит)", "sys");
         installSaveWatch();   // монитор сохранения (v26.48.20)
         setStatus("отключен", "off");
         setTimeout(runSelfTests, 500);
@@ -1866,3 +2136,37 @@
 //   ветки (нет кода, 401) шли как "syserr" и раньше — они и так не скрывались.
 //   NB: во время проверки связи график Local в морде покажет ~1 запрос/с — это
 //   опросы плагина, не нагрузка. Логика команд и ответов не менялась.
+// 26.48.23 (2026.11.29): АВТОСОХРАНЕНИЕ, КНОПКИ ШАПКИ, СВОРАЧИВАНИЕ ПАНЕЛИ
+//   (по заданию пользователя: документ при длительном простое показывает диалог
+//   «Документ длительное время не редактировался, перезагрузите документ»).
+//   (1) Кнопки шапки переименованы: On / Off / Test / Clear; ряд растянут на всю
+//   ширину формы, у всех кнопок равная ширина и единая высота BTN_H.
+//   (2) В шапку добавлены Save (сохранение настроек, перенесён из строки
+//   настроек) и "<<" (сворачивание панели) — Save справа от Clear, "<<" справа
+//   от Save.
+//   (3) Настройки: лейбл «мин. сек между командами:» переименован в
+//   «Мин между командами, сек:»; в самый низ панели добавлена строка
+//   «Авто сохранение, сек:» + числовое поле (0..600, по умолчанию 10, фильтр
+//   только цифры). Поле строится тем же mkSettingRow, что и пауза.
+//   (4) Save сохраняет ОБЕ настройки: minGapSec (пауза между командами) и
+//   AutoSaveSec (период автосохранения) — в localStorage и в файл моста
+//   POST /settings (мост пишет ключ AutoSaveSec в settings/R7Bridge.json).
+//   GET /settings при старте применяет оба значения (AutoSaveSec, если его
+//   в файле нет, остаётся дефолт 10 — самовосстановления нет).
+//   (5) Автосохранение: AutoSaveSec > 0 — таймер с этим периодом, на каждом
+//   тике в контексте документа вызывается Api.asc_Save() (запасной Api.Save()).
+//   Механизм сохранения — по исследованию Docs_r7_api_research_Сохранение_
+//   облачного_документа_2026-11-25.md (asc_Save запускает полный forceSave).
+//   Тик пропускается, если исполняется команда (execBusy) или идёт предыдущее
+//   сохранение (autoSaveBusy); результат — сервисной строкой в лог.
+//   AutoSaveSec = 0 — таймер выключен.
+//   (6) Сворачивание: "<<" прячет строку статуса, окно лога, чекбоксы и обе
+//   строки настроек, оставляя полоску с ">>"; связь с мостом, приём команд,
+//   таймер автосохранения и монитор сохранения продолжают работать. ">>"
+//   возвращает прежний вид. Дополнительно пробуем изменить размер окна плагина
+//   средствами редактора (Asc.plugin.resize / executeMethod("Resize") /
+//   executeCommand("resize")) — результат пишется в лог; если метода нет,
+//   панель сворачивается внутри окна прежнего размера (см. исследование
+//   Docs_r7_api_research_PluginWindowResize_2026-11-29.md).
+//   (7) Новый сервисный запрос Plugin get_autosave — период автосохранения,
+//   которым плагин реально руководствуется (0 — выключено).
