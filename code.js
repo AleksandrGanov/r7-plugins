@@ -1,8 +1,8 @@
-// Версия 26.48.29 от 29.11.2026
+// Версия 26.48.30 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.29";
+    var PLUGIN_VERSION = "26.48.30";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1678,7 +1678,7 @@
 
         // проба уменьшения окна плагина: что сработало и изменилась ли высота
         var hBefore = window.innerHeight || 0;
-        var how = tryResizePluginWindow(120, Number(BTN_H.replace("px", "")) * 2); // свёрнутая полоска 120x40
+        var how = tryResizePluginWindow(120, Number(BTN_H.replace("px", ""))); // свёрнутая полоска 120x20 (без пустоты под кнопкой)
         setTimeout(function () {
             var hAfter = window.innerHeight || 0;
             var line = "collapse: before=" + hBefore + " after=" + hAfter +
@@ -2256,3 +2256,5 @@
 //   isInsideMode: false) — только в нём редактор применяет изменение размера
 //   (pluginMethod_ResizeWindow -> customPluginsDlg.setInnerSize). Свёрнутая
 //   полоска — 120x40 px, разворот возвращает ширину/высоту из config.json (size).
+// 26.48.30 (2026.11.29): свёрнутая полоска без пустого места под кнопкой —
+//   высота окна ровно по кнопке (BTN_H = 20 px) вместо 40 px.
