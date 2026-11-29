@@ -1,4 +1,3 @@
-<!-- Версия 1.2 (2026.11.29) -->
 <!DOCTYPE html>
 <html>
 <head>
@@ -7,9 +6,7 @@
 <script src="https://onlyoffice.github.io/sdkjs-plugins/v1/plugins.js"></script>
 <style>
   body { font-family: "Segoe UI", Arial, sans-serif; margin: 12px; font-size: 13px; }
-  /* загрузочная строка: единственное видимое содержимое до выполнения code.js */
   #loadingMsg { color: #909090; font-size: 13px; }
-  /* code.js находит эти элементы по id и оформляет сам — в разметке они невидимы */
   #status { display: none; }
   #log { display: none; }
 </style>
@@ -22,13 +19,3 @@
   <script src="code.js?v=26.48.26"></script>
 </body>
 </html>
-
-<!-- Лог изменений:
-v1.0 (2026.11.23): первая версия. Разметка окна плагина: строка загрузки, статус,
-  лог; подключение plugins.js и code.js; вид окна лога определяет code.js.
-v1.1 (2026.11.24): добавлено подключение executor.js до code.js — R7Executor
-  (исполнитель кода команд) загружается вместе с плагином. Остальное не менялось.
--->
-v1.2 (2026.11.29): подключение скриптов с параметром версии (executor.js?v=…,
-  code.js?v=…) — редактор и браузер больше не подставляют старый кэш после
-  обновления плагина. Параметр синхронизируется конвейером с версией code.js.
