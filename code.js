@@ -1,8 +1,8 @@
-// Версия 26.48.33 от 29.11.2026
+// Версия 26.48.34 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.33";
+    var PLUGIN_VERSION = "26.48.34";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1704,7 +1704,7 @@
         var hard = ["log", "status"];   // держатся видимыми через !important
         for (var i = 0; i < hard.length; i++) hideImportant(document.getElementById(hard[i]));
         var soft = ["buttons", "chkFlattenWrap", "chkHideSysWrap", "gapSettingWrap",
-                    "autoSaveSettingWrap"];
+                    "autoSaveSettingWrap", "copyLogBar"];
         for (var j = 0; j < soft.length; j++) hideImportant(document.getElementById(soft[j]));
 
         var strip = document.getElementById("collapseStrip");
@@ -1738,7 +1738,7 @@
         var strip = document.getElementById("collapseStrip");
         if (strip) strip.style.display = "none";
         var ids = ["log", "status", "buttons", "chkFlattenWrap", "chkHideSysWrap",
-                   "gapSettingWrap", "autoSaveSettingWrap"];
+                   "gapSettingWrap", "autoSaveSettingWrap", "copyLogBar"];
         for (var i = 0; i < ids.length; i++) showImportant(document.getElementById(ids[i]));
         try { styleLog(); } catch (e) {}
         var insideMode = !!(window.Asc && window.Asc.plugin && window.Asc.plugin.isInsideMode);
@@ -1810,6 +1810,42 @@
         });
     }
 
+    // Кнопка "Copy Log" у правого нижнего угла окна лога (v26.48.34): формат и
+    // высота как у кнопок шапки (BTN_H, шрифт 13px), выравнивание по правой
+    // границе лога. Лежит поверх нижней кромки лога (отрицательный margin),
+    // поэтому не сжимает окно лога и не влияет на его прокрутку.
+    function ensureCopyLogButton() {
+        if (document.getElementById("copyLogBar")) return;
+        var logEl = document.getElementById("log");
+        if (!logEl || !logEl.parentNode) return;
+        var bar = document.createElement("div");
+        bar.id = "copyLogBar";
+        bar.style.display        = "flex";
+        bar.style.justifyContent = "flex-end";
+        bar.style.position       = "relative";
+        bar.style.zIndex         = "6";
+        bar.style.marginTop      = "-30px";
+        bar.style.padding        = "0 8px";
+        bar.style.pointerEvents  = "none";
+        var b = document.createElement("button");
+        b.id = "btnCopyLog";
+        b.textContent = "Copy Log";
+        b.style.height     = BTN_H;
+        b.style.fontSize   = "13px";
+        b.style.padding    = "1px 10px";
+        b.style.boxSizing  = "border-box";
+        b.style.pointerEvents = "auto";
+        b.onclick = function () {
+            var el = document.getElementById("log");
+            var text = el ? String(el.innerText || "") : "";
+            if (!text) { log("лог: копировать нечего", "syserr"); return; }
+            if (copyTextToClipboard(text)) log("лог: весь лог скопирован (" + text.length + " символов)", "sys");
+            else log("лог: копирование не удалось", "syserr");
+        };
+        bar.appendChild(b);
+        logEl.parentNode.insertBefore(bar, logEl.nextSibling);
+    }
+
     function applyHideSys() {
         var el = document.getElementById("log");
         if (!el) return;
@@ -1874,6 +1910,7 @@
         ensureButtons();
         ensureCheckboxes();
         ensureLogCopy();   // копирование из окна лога (v26.48.33)
+        ensureCopyLogButton(); // кнопка "Copy Log" у правого нижнего угла лога
         applyHideSys();
         restartAutoSave();   // таймер автосохранения по локальному значению (сеть уточнит)
         loadGapFromBridge(); // 2) файл моста — перекроет localStorage, если есть
@@ -2364,3 +2401,6 @@
 //   плагина оставлял системный буфер пустым — добавляем обработчик copy
 //   (clipboardData.setData) и правый клик по логу (копировать выделенное/весь лог
 //   через скрытый textarea + execCommand), плюс user-select: text.
+// 26.48.34 (2026.11.29): кнопка "Copy Log" у правого нижнего угла окна лога.
+//   Формат и высота как у кнопок шапки (BTN_H, 13px), прижата к правой границе;
+//   при сворачивании панели скрывается вместе с логом.
