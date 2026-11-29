@@ -1,8 +1,8 @@
-// Версия 26.48.30 от 29.11.2026
+// Версия 26.48.31 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.30";
+    var PLUGIN_VERSION = "26.48.31";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1678,7 +1678,11 @@
 
         // проба уменьшения окна плагина: что сработало и изменилась ли высота
         var hBefore = window.innerHeight || 0;
-        var how = tryResizePluginWindow(120, Number(BTN_H.replace("px", ""))); // свёрнутая полоска 120x20 (без пустоты под кнопкой)
+        // v26.48.31: в док-режиме (isInsideMode) редактор размер панели не меняет —
+        // попытки ResizeWindow оставлены только для оконного режима.
+        var insideMode = !!(window.Asc && window.Asc.plugin && window.Asc.plugin.isInsideMode);
+        var how = insideMode ? "док-режим (размер не меняется)"
+                             : tryResizePluginWindow(120, Number(BTN_H.replace("px", "")));
         setTimeout(function () {
             var hAfter = window.innerHeight || 0;
             var line = "collapse: before=" + hBefore + " after=" + hAfter +
@@ -1703,7 +1707,9 @@
                    "gapSettingWrap", "autoSaveSettingWrap"];
         for (var i = 0; i < ids.length; i++) showImportant(document.getElementById(ids[i]));
         try { styleLog(); } catch (e) {}
-        var how = tryResizePluginWindow(UI_FULL_W || 400, UI_FULL_H || 945);
+        var insideMode = !!(window.Asc && window.Asc.plugin && window.Asc.plugin.isInsideMode);
+        var how = insideMode ? "док-режим (размер не меняется)"
+                             : tryResizePluginWindow(UI_FULL_W || 400, UI_FULL_H || 945);
         log("панель развёрнута" + (how ? " (окно: " + how + ")" : " (окно не изменено — метода нет)"), "sys");
     }
 
@@ -2258,3 +2264,7 @@
 //   полоска — 120x40 px, разворот возвращает ширину/высоту из config.json (size).
 // 26.48.30 (2026.11.29): свёрнутая полоска без пустого места под кнопкой —
 //   высота окна ровно по кнопке (BTN_H = 20 px) вместо 40 px.
+// 26.48.31 (2026.11.29): плагин возвращён в ДОК-режим (config.json
+//   isInsideMode: true). В док-режиме размер панели меняет только редактор,
+//   поэтому попытки ResizeWindow выполняются лишь в оконном режиме;
+//   сворачивание в док-режиме прячет содержимое, оставляя полоску ">>".
