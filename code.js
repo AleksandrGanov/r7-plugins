@@ -1,8 +1,8 @@
-// Версия 26.48.28 от 29.11.2026
+// Версия 26.48.29 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.28";
+    var PLUGIN_VERSION = "26.48.29";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1678,7 +1678,7 @@
 
         // проба уменьшения окна плагина: что сработало и изменилась ли высота
         var hBefore = window.innerHeight || 0;
-        var how = tryResizePluginWindow(80, Number(BTN_H.replace("px", "")) * 2); // ширина проверяется малой (80 px)
+        var how = tryResizePluginWindow(120, Number(BTN_H.replace("px", "")) * 2); // свёрнутая полоска 120x40
         setTimeout(function () {
             var hAfter = window.innerHeight || 0;
             var line = "collapse: before=" + hBefore + " after=" + hAfter +
@@ -2252,3 +2252,7 @@
 //   (intoWidth/innerHeight до и после) уходит в лог моста строкой collapseProbe.
 // 26.48.28 (2026.11.29): проба сжатия панели идёт с малой шириной (80 px)
 //   и возвратом к ширине из config.json (size[0]); до этого ширина в пробе не менялась.
+// 26.48.29 (2026.11.29): плагин переведён в ОКОННЫЙ режим (config.json
+//   isInsideMode: false) — только в нём редактор применяет изменение размера
+//   (pluginMethod_ResizeWindow -> customPluginsDlg.setInnerSize). Свёрнутая
+//   полоска — 120x40 px, разворот возвращает ширину/высоту из config.json (size).
