@@ -1,8 +1,8 @@
-// Версия 26.48.40 от 29.11.2026
+// Версия 26.48.41 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.40";
+    var PLUGIN_VERSION = "26.48.41";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1136,7 +1136,8 @@
             var cb = document.getElementById("chkAutoStart");
             if (cb) cb.checked = v;
             log("автозапуск: документ \"" + (name || "нет имени") + "\" — " + (v ? "включён" : "выключен"), "sys");
-            if (v && (!window.__r7bridge_ws || window.__r7bridge_ws.readyState !== WebSocket.OPEN)) connect();
+            // v26.48.41: автоподключение по AutoStart отключено по решению пользователя;
+            // автозапуск панели закрыт, сохранение делает расширение (asc_Save).
             if (!v) {
                 // автозапуск выключен — закрываем панель (её открыло расширение)
                 try {
