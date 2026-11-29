@@ -1,8 +1,8 @@
-// Версия 26.48.58 от 30.11.2026
+// Версия 26.48.60 от 30.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.58";
+    var PLUGIN_VERSION = "26.48.60";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1125,28 +1125,15 @@
     }
     function applyGapToField() { applySettingsToFields(); }
 
-    // Автозапуск для текущего документа (v26.48.37): берём AutoStart.Docs[имя],
-    // иначе AutoStart.Default. true — подключаемся сразу, как по кнопке On.
+    // Автозапуск панели не поддерживается (v26.48.60): галочка всегда выключена и
+    // заблокирована, автоподключения нет, панель не закрывается. Сохранение делает
+    // расширение (asc_Save), подключение — только кнопкой On.
     function evaluateAutoStart(pc) {
         var apply = function (name) {
-            var docs = (pc && pc.AutoStart && pc.AutoStart.Docs) || {};
-            var def = !!(pc && pc.AutoStart && pc.AutoStart.Default);
-            var v = (name && typeof docs[name] === "boolean") ? docs[name] : def;
-            autoStartDoc = v;
+            autoStartDoc = false;
             var cb = document.getElementById("chkAutoStart");
-            if (cb) cb.checked = v;
-            log("автозапуск: документ \"" + (name || "нет имени") + "\" — " + (v ? "включён" : "выключен"), "sys");
-            // v26.48.41: автоподключение по AutoStart отключено по решению пользователя;
-            // автозапуск панели закрыт, сохранение делает расширение (asc_Save).
-            if (!v) {
-                // автозапуск выключен — закрываем панель (её открыло расширение)
-                try {
-                    if (window.Asc && window.Asc.plugin && typeof window.Asc.plugin.executeMethod === "function") {
-                        window.Asc.plugin.executeMethod("CloseWindow", []);
-                        log("автозапуск выключен — панель закрыта", "sys");
-                    }
-                } catch (e) {}
-            }
+            if (cb) { cb.checked = false; cb.disabled = true; }
+            log("автозапуск: документ \"" + (name || "нет имени") + "\" — недоступен (галочка заблокирована)", "sys");
         };
         if (currentDocName) { apply(currentDocName); return; }
         getDocName(function (name) { currentDocName = name || ""; apply(currentDocName); });
@@ -1400,39 +1387,26 @@
             if (exH) anchor = exH;
         }
 
-        // галочка «Открывать автоматически» (v26.48.37): состояние хранится
-        // в PluginConf.json в разделе AutoStart.Docs[<имя документа>]
+        // галочка «Открывать автоматически» (v26.48.60): автозапуск не поддерживается,
+        // флажок всегда снят и заблокирован; значение в PluginConf.json не меняется.
         if (!document.getElementById("chkAutoStart")) {
             var wrapA = document.createElement("label");
             wrapA.id = "chkAutoStartWrap";
             var cbA = document.createElement("input");
             cbA.type = "checkbox";
             cbA.id = "chkAutoStart";
-            cbA.checked = autoStartDoc;
+            cbA.checked = false;
+            cbA.disabled = true;
+            cbA.title = "Автозапуск панели не поддерживается";
             wrapA.appendChild(cbA);
-            wrapA.appendChild(document.createTextNode(" открывать автоматически"));
+            wrapA.appendChild(document.createTextNode(" открывать автоматически (недоступно)"));
             wrapA.style.fontSize   = "11px";
             wrapA.style.lineHeight = "1.4";
             wrapA.style.display    = "block";
             wrapA.style.margin     = "0 0 4px 2px";
-            wrapA.style.color      = "#333";
+            wrapA.style.color      = "#999";
             if (anchor.parentNode) anchor.parentNode.insertBefore(wrapA, anchor.nextSibling);
             else document.body.appendChild(wrapA);
-            cbA.onchange = function () {
-                autoStartDoc = cbA.checked;
-                var doc = currentDocName || "";
-                if (!doc) { log("автозапуск: имя документа ещё не известно — повторите позже", "syserr"); return; }
-                var payload = { AutoStart: { Docs: {} } };
-                payload.AutoStart.Docs[doc] = autoStartDoc;
-                fetch(BRIDGE_HTTP + "/pluginconf", {
-                    method: "POST",
-                    headers: { "X-Proxy-Token-R7": currentToken(), "Content-Type": "application/json" },
-                    body: JSON.stringify(payload)
-                })
-                .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-                .then(function () { log("автозапуск для документа \"" + doc + "\": " + (autoStartDoc ? "включён" : "выключен"), "sys"); })
-                .catch(function (e) { log("автозапуск не сохранён: " + e.message, "syserr"); });
-            };
             anchor = wrapA;
         } else {
             var exA = document.getElementById("chkAutoStartWrap");
@@ -2328,3 +2302,7 @@
 // 26.48.56 (30.11.2026): Поднята версия плагина в связи с изменением "inject.js"/"manifest.json".
 // 26.48.57 (30.11.2026): Поднята версия плагина в связи с изменением "inject.js"/"manifest.json".
 // 26.48.58 (30.11.2026): Поднята версия плагина в связи с изменением "inject.js"/"manifest.json".
+// 26.48.59 (30.11.2026): Поднята версия плагина в связи с изменением "inject.js"/"manifest.json".
+// 26.48.60 (30.11.2026): автозапуск панели окончательно закрыт — галочка «открывать
+//   автоматически» всегда снята и заблокирована, автоподключение и закрытие панели
+//   по AutoStart убраны; версия плагина поднята вместе с расширением.
