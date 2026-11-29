@@ -1,8 +1,8 @@
-// Версия 26.48.36 от 29.11.2026
+// Версия 26.48.37 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.36";
+    var PLUGIN_VERSION = "26.48.37";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -40,11 +40,13 @@
     var autoSaveSec = AUTOSAVE_DEFAULT_SEC;
     var autoSaveTimer = null;   // идентификатор setInterval таймера автосохранения
     var autoSaveBusy = false;   // идёт тик — новый тик пропускается
+    var autoSaveAllowed = true; // разрешение от моста (пул одинаковых документов)
     // Поддержание активности документа (v26.48.32): вместо прямого Api.Save
     // (он блокирует документ) раз в N секунд красим нижнюю правую ячейку
     // первого листа чёрным, а на следующем тике возвращаем исходный фон —
     // штатный механизм редактора считает документ изменённым и сохраняет его.
     var keepAlivePaint = true;   // true — следующий тик красит чёрным, false — возвращает фон
+    var autoStartDoc = false;    // «Открывать автоматически» для этого документа
     var keepAliveOrig = null;    // исходный rgb фона ячейки (null — заливки не было)
     var execBusy = false;       // в документе исполняется команда — сохранение ждёт
 
@@ -1114,18 +1116,35 @@
     }
     function applyGapToField() { applySettingsToFields(); }
 
+    // Автозапуск для текущего документа (v26.48.37): берём AutoStart.Docs[имя],
+    // иначе AutoStart.Default. true — подключаемся сразу, как по кнопке On.
+    function evaluateAutoStart(pc) {
+        var apply = function (name) {
+            var docs = (pc && pc.AutoStart && pc.AutoStart.Docs) || {};
+            var def = !!(pc && pc.AutoStart && pc.AutoStart.Default);
+            var v = (name && typeof docs[name] === "boolean") ? docs[name] : def;
+            autoStartDoc = v;
+            var cb = document.getElementById("chkAutoStart");
+            if (cb) cb.checked = v;
+            log("автозапуск: документ \"" + (name || "нет имени") + "\" — " + (v ? "включён" : "выключен"), "sys");
+            if (v && (!window.__r7bridge_ws || window.__r7bridge_ws.readyState !== WebSocket.OPEN)) connect();
+        };
+        if (currentDocName) { apply(currentDocName); return; }
+        getDocName(function (name) { currentDocName = name || ""; apply(currentDocName); });
+    }
+
     // загрузка настроек из файла моста: GET /settings. Успех — значения
     // minGapSec и AutoSaveSec применяются к переменным и полям, таймер
     // автосохранения перезапускается. Файла нет или мост молчит — остаются
     // значения из localStorage/дефолта, ошибка фиксируется в логе.
     function loadGapFromBridge() {
-        fetch(BRIDGE_HTTP + "/settings", {
+        fetch(BRIDGE_HTTP + "/pluginconf", {
             headers: { "X-Proxy-Token-R7": currentToken() },
             cache: "no-store"
         })
         .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
         .then(function (data) {
-            var v = parseInt(data && data.minGapSec, 10);
+            var v = parseInt(data && (data.QueryMinGapSec !== undefined ? data.QueryMinGapSec : data.minGapSec), 10);
             if (!isNaN(v) && v >= 0) {
                 minGapSec = v;
             } else {
@@ -1141,6 +1160,7 @@
             }
             applySettingsToFields();
             restartAutoSave();
+            evaluateAutoStart(data);
             log("настройки загружены из файла моста: минимальное время между командами = " +
                 minGapSec + " сек, автосохранение = " + autoSaveSec + " сек", "sys");
         })
@@ -1156,7 +1176,7 @@
     // {"minGapSec": N, "AutoSaveSec": M}. Мост пишет оба ключа слиянием.
     // Неудача — настройки продолжают жить в localStorage и в памяти.
     function saveGapToBridge() {
-        fetch(BRIDGE_HTTP + "/settings", {
+        fetch(BRIDGE_HTTP + "/pluginconf", {
             method: "POST",
             headers: { "X-Proxy-Token-R7": currentToken(), "Content-Type": "application/json" },
             body: JSON.stringify({ minGapSec: minGapSec, AutoSaveSec: autoSaveSec })
@@ -1361,6 +1381,45 @@
             if (exH) anchor = exH;
         }
 
+        // галочка «Открывать автоматически» (v26.48.37): состояние хранится
+        // в PluginConf.json в разделе AutoStart.Docs[<имя документа>]
+        if (!document.getElementById("chkAutoStart")) {
+            var wrapA = document.createElement("label");
+            wrapA.id = "chkAutoStartWrap";
+            var cbA = document.createElement("input");
+            cbA.type = "checkbox";
+            cbA.id = "chkAutoStart";
+            cbA.checked = autoStartDoc;
+            wrapA.appendChild(cbA);
+            wrapA.appendChild(document.createTextNode(" открывать автоматически"));
+            wrapA.style.fontSize   = "11px";
+            wrapA.style.lineHeight = "1.4";
+            wrapA.style.display    = "block";
+            wrapA.style.margin     = "0 0 4px 2px";
+            wrapA.style.color      = "#333";
+            if (anchor.parentNode) anchor.parentNode.insertBefore(wrapA, anchor.nextSibling);
+            else document.body.appendChild(wrapA);
+            cbA.onchange = function () {
+                autoStartDoc = cbA.checked;
+                var doc = currentDocName || "";
+                if (!doc) { log("автозапуск: имя документа ещё не известно — повторите позже", "syserr"); return; }
+                var payload = { AutoStart: { Docs: {} } };
+                payload.AutoStart.Docs[doc] = autoStartDoc;
+                fetch(BRIDGE_HTTP + "/pluginconf", {
+                    method: "POST",
+                    headers: { "X-Proxy-Token-R7": currentToken(), "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                })
+                .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+                .then(function () { log("автозапуск для документа \"" + doc + "\": " + (autoStartDoc ? "включён" : "выключен"), "sys"); })
+                .catch(function (e) { log("автозапуск не сохранён: " + e.message, "syserr"); });
+            };
+            anchor = wrapA;
+        } else {
+            var exA = document.getElementById("chkAutoStartWrap");
+            if (exA) anchor = exA;
+        }
+
         // строки настроек под чекбоксами (v26.48.23):
         //   "Мин между командами, сек:" — пауза между принимаемыми командами;
         //   "Авто сохранение, сек:" — период автосохранения документа (0 — выкл).
@@ -1520,6 +1579,7 @@
     // Смена заливки помечает документ изменённым — редактор сохраняет его сам.
     // Прямые Api.Save()/Api.asc_Save() НЕ вызываются: они блокируют документ.
     function autoSaveTick() {
+        if (!autoSaveAllowed) { return; }
         if (autoSaveBusy || execBusy) {
             log("активность: пропуск (занят исполнитель или идёт предыдущий тик)", "sys");
             return;
@@ -2227,3 +2287,7 @@
 //   Вместе с кнопкой удалён весь механизм сворачивания: полоска ">>",
 //   скрытие/показ блоков, попытки ResizeWindow/Resize/SetFrameSize, диагностика
 //   collapseProbe и переменные collapsed/UI_FULL_*. Панель всегда в обычном виде.
+// 26.48.37 (2026.11.29): настройки плагина — в PluginConf.json (GET/POST /pluginconf),
+//   галочка «открывать автоматически» (AutoStart.Docs[документ]), автоподключение
+//   при включённом автозапуске, управление автосохранением от моста (type:"autosave"),
+//   команды с exec:false только логируются.
