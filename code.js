@@ -1,8 +1,8 @@
-// Версия 26.48.39 от 29.11.2026
+// Версия 26.48.40 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.39";
+    var PLUGIN_VERSION = "26.48.40";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1137,6 +1137,15 @@
             if (cb) cb.checked = v;
             log("автозапуск: документ \"" + (name || "нет имени") + "\" — " + (v ? "включён" : "выключен"), "sys");
             if (v && (!window.__r7bridge_ws || window.__r7bridge_ws.readyState !== WebSocket.OPEN)) connect();
+            if (!v) {
+                // автозапуск выключен — закрываем панель (её открыло расширение)
+                try {
+                    if (window.Asc && window.Asc.plugin && typeof window.Asc.plugin.executeMethod === "function") {
+                        window.Asc.plugin.executeMethod("CloseWindow", []);
+                        log("автозапуск выключен — панель закрыта", "sys");
+                    }
+                } catch (e) {}
+            }
         };
         if (currentDocName) { apply(currentDocName); return; }
         getDocName(function (name) { currentDocName = name || ""; apply(currentDocName); });
