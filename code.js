@@ -1,8 +1,8 @@
-// Версия 26.48.32 от 29.11.2026
+// Версия 26.48.33 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.32";
+    var PLUGIN_VERSION = "26.48.33";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1761,6 +1761,55 @@
     }
 
     // применяет/снимает скрытие системных строк: класс на контейнере лога
+    // Копирование из окна лога (v26.48.33). В песочнице плагина штатный Ctrl+C
+    // оставляет системный буфер пустым (вставлять нечего), поэтому текст кладём
+    // в буфер сами: обработчик copy с selection + запасной путь через скрытый
+    // textarea и execCommand("copy"). Контекстное меню окна лога копирует
+    // выделенный фрагмент или весь лог.
+    function copyTextToClipboard(text) {
+        if (!text) return false;
+        try {
+            var ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.left = "-9999px";
+            ta.style.top = "0";
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            var ok = document.execCommand("copy");
+            document.body.removeChild(ta);
+            return !!ok;
+        } catch (e) { return false; }
+    }
+    function ensureLogCopy() {
+        var logEl = document.getElementById("log");
+        if (!logEl || logEl.__r7bCopy) return;
+        logEl.__r7bCopy = true;
+        logEl.style.userSelect = "text";
+        logEl.style.webkitUserSelect = "text";
+        // Ctrl+C внутри плагина: кладём выделенное в буфер явно
+        document.addEventListener("copy", function (e) {
+            var sel = "";
+            try { sel = String(window.getSelection ? window.getSelection() : ""); } catch (err) { sel = ""; }
+            if (!sel) return;
+            try {
+                e.clipboardData.setData("text/plain", sel);
+                e.preventDefault();
+            } catch (err) { log("лог: копирование не удалось: " + err.message, "syserr"); }
+        });
+        // правый клик по логу: копировать выделенное (или весь лог)
+        logEl.addEventListener("contextmenu", function (e) {
+            e.preventDefault();
+            var sel = "";
+            try { sel = String(window.getSelection ? window.getSelection() : ""); } catch (err) { sel = ""; }
+            var text = sel || String(logEl.innerText || "");
+            if (!text) { log("лог: копировать нечего", "syserr"); return; }
+            if (copyTextToClipboard(text)) log(sel ? "лог: выделенный текст скопирован" : "лог: весь текст скопирован", "sys");
+            else log("лог: копирование не удалось", "syserr");
+        });
+    }
+
     function applyHideSys() {
         var el = document.getElementById("log");
         if (!el) return;
@@ -1824,6 +1873,7 @@
         loadGapSetting();   // 1) localStorage — мгновенно
         ensureButtons();
         ensureCheckboxes();
+        ensureLogCopy();   // копирование из окна лога (v26.48.33)
         applyHideSys();
         restartAutoSave();   // таймер автосохранения по локальному значению (сеть уточнит)
         loadGapFromBridge(); // 2) файл моста — перекроет localStorage, если есть
@@ -2310,3 +2360,7 @@
 //   следующем тике возвращать исходный фон (Api.CreateNoFill, если заливки не
 //   было). Штатный механизм редактора помечает документ изменённым и сохраняет
 //   его сам. Прямые вызовы сохранения удалены.
+// 26.48.33 (2026.11.29): копирование из окна лога. Штатный Ctrl+C в песочнице
+//   плагина оставлял системный буфер пустым — добавляем обработчик copy
+//   (clipboardData.setData) и правый клик по логу (копировать выделенное/весь лог
+//   через скрытый textarea + execCommand), плюс user-select: text.
