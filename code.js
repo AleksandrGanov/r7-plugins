@@ -1,8 +1,8 @@
-// Версия 26.48.27 от 29.11.2026
+// Версия 26.48.28 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.27";
+    var PLUGIN_VERSION = "26.48.28";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1565,6 +1565,7 @@
     // размера, панель сворачивается внутри него.
 
     var UI_FULL_H = 0; // высота несвёрнутой панели (для возврата размера окна)
+    var UI_FULL_W = 0; // ширина несвёрнутой панели (для возврата размера окна)
 
     // стиль свёрнутого состояния: окно лога и строка статуса скрываются
     // правилом с !important — ensureVisibleStyle() держит их видимыми через
@@ -1663,6 +1664,8 @@
         try { document.body.setAttribute("data-r7b-collapsed", "1"); } catch (e) {}
         UI_FULL_H = (window.Asc && window.Asc.plugin && window.Asc.plugin.size &&
                      window.Asc.plugin.size[1]) || 945;
+        UI_FULL_W = (window.Asc && window.Asc.plugin && window.Asc.plugin.size &&
+                     window.Asc.plugin.size[0]) || 400;
 
         var hard = ["log", "status"];   // держатся видимыми через !important
         for (var i = 0; i < hard.length; i++) hideImportant(document.getElementById(hard[i]));
@@ -1675,7 +1678,7 @@
 
         // проба уменьшения окна плагина: что сработало и изменилась ли высота
         var hBefore = window.innerHeight || 0;
-        var how = tryResizePluginWindow(400, Number(BTN_H.replace("px", "")) * 2);
+        var how = tryResizePluginWindow(80, Number(BTN_H.replace("px", "")) * 2); // ширина проверяется малой (80 px)
         setTimeout(function () {
             var hAfter = window.innerHeight || 0;
             var line = "collapse: before=" + hBefore + " after=" + hAfter +
@@ -1700,7 +1703,7 @@
                    "gapSettingWrap", "autoSaveSettingWrap"];
         for (var i = 0; i < ids.length; i++) showImportant(document.getElementById(ids[i]));
         try { styleLog(); } catch (e) {}
-        var how = tryResizePluginWindow(400, UI_FULL_H || 945);
+        var how = tryResizePluginWindow(UI_FULL_W || 400, UI_FULL_H || 945);
         log("панель развёрнута" + (how ? " (окно: " + how + ")" : " (окно не изменено — метода нет)"), "sys");
     }
 
@@ -2247,3 +2250,5 @@
 //   а в web-apps — onPluginWindowResize -> customPluginsDlg[id].setInnerSize(w,h).
 //   Добавлены попытки executeMethod("ResizeWindow", [w,h]) и [[w,h]]; результат
 //   (intoWidth/innerHeight до и после) уходит в лог моста строкой collapseProbe.
+// 26.48.28 (2026.11.29): проба сжатия панели идёт с малой шириной (80 px)
+//   и возвратом к ширине из config.json (size[0]); до этого ширина в пробе не менялась.
