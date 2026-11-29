@@ -442,6 +442,15 @@
         // полностью скрывается галочкой "скрывать системные сообщения" (v26.48.4).
         ws.onmessage = function (ev) {
             var kind = "sys";
+            // служебное сообщение моста об автосохранении (v26.48.37)
+            try {
+                var tm = JSON.parse(ev.data);
+                if (tm && tm.type === "autosave") {
+                    autoSaveAllowed = !!tm.enabled;
+                    log("автосохранение " + (autoSaveAllowed ? "разрешено" : "запрещено") + " мостом (" + (tm.reason || "") + ")", "sys");
+                    return;
+                }
+            } catch (e0) { /* обычная команда */ }
             try {
                 var t = JSON.parse(ev.data);
                 if (t !== null && typeof t === "object" && !isServiceMessage(t)) kind = "in";
