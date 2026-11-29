@@ -1,8 +1,8 @@
-// Версия 26.48.35 от 29.11.2026
+// Версия 26.48.36 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.35";
+    var PLUGIN_VERSION = "26.48.36";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -51,7 +51,6 @@
     // СОСТОЯНИЕ СВОРАЧИВАНИЯ ПАНЕЛИ (v26.48.23): false — обычный вид,
     // true — панель свёрнута в полоску с кнопкой ">>". Работа плагина
     // (связь, приём команд, таймеры) при сворачивании не прерывается.
-    var collapsed = false;
 
     // время последней ПРИНЯТОЙ команды (мс epoch). Игнорируемые команды
     // отсчёт НЕ сбрасывают. 0 — команда ещё не приходила.
@@ -174,7 +173,7 @@
         // без этой строки окно есть в DOM, но на экране не появляется.
         // v26.48.25: если панель свёрнута — лог остаётся скрытым (иначе log()
         // вызывает styleLog() и возвращает чёрное окно на экран).
-        el.style.setProperty("display", collapsed ? "none" : "block", "important");
+        el.style.setProperty("display", "block", "important");
         el.style.height     = "calc(100vh - 142px)"; // высота не менялась: кнопки стали ниже (~3px), но строка Save стала выше на столько же — баланс сохранён
         el.style.margin     = "2px 0 0 0";
     }
@@ -1179,7 +1178,7 @@
     function fixHeaders() {
         try {
             var keepIds = { btnConnect: 1, btnDisconnect: 1, btnTest: 1, btnClear: 1,
-                            btnSave: 1, btnCollapse: 1, btnExpand: 1 };
+                            btnSave: 1 };
             var els = document.querySelectorAll("body *");
             for (var i = 0; i < els.length; i++) {
                 var el = els[i];
@@ -1209,7 +1208,6 @@
         var btnTest  = document.getElementById("btnTest");
         var btnClear = document.getElementById("btnClear");
         var btnSave  = document.getElementById("btnSave");
-        var btnCol   = document.getElementById("btnCollapse");
 
         // панель кнопок — во всю ширину окна, первая в окне:
         // вставляем перед строкой статуса, если она есть, иначе первым элементом
@@ -1260,9 +1258,8 @@
         if (!btnTest)  btnTest  = mkBtn("btnTest",       "Test",  checkStatus);
         if (!btnClear) btnClear = mkBtn("btnClear",      "Clear", clearLog);
         if (!btnSave)  btnSave  = mkBtn("btnSave",       "Save",  saveSettings);
-        if (!btnCol)   btnCol   = mkBtn("btnCollapse",   "<<",    collapsePanel);
 
-        var order = [btnOn, btnOff, btnTest, btnClear, btnSave, btnCol];
+        var order = [btnOn, btnOff, btnTest, btnClear, btnSave];
         for (var i = 0; i < order.length; i++) {
             if (order[i].parentNode !== row) row.appendChild(order[i]);
         }
@@ -1285,19 +1282,16 @@
         btnTest.textContent  = "Test";
         btnClear.textContent = "Clear";
         btnSave.textContent  = "Save";
-        btnCol.textContent   = "<<";
         btnOn.style.display    = "block";
         btnOff.style.display   = "block";
         btnTest.style.display  = "block";
         btnClear.style.display = "block";
         btnSave.style.display  = "block";
-        btnCol.style.display   = "block";
         btnOn.onclick    = connect;
         btnOff.onclick   = disconnect;
         btnTest.onclick  = checkStatus;
         btnClear.onclick = clearLog;
         btnSave.onclick  = saveSettings;
-        btnCol.onclick   = collapsePanel;
     }
 
     // единая отрисовка чекбокса: два одинаковых по стилю под окном лога —
@@ -1587,177 +1581,6 @@
             clearTimeout(timer);
             finish("сбой тика: " + e.message, "syserr");
         }
-    }
-
-// ===== СВОРАЧИВАНИЕ ПАНЕЛИ (v26.48.23) =====
-    // Кнопка "<<" в шапке прячет статус, лог, чекбоксы и строки настроек —
-    // остаётся полоска с кнопкой ">>". Связь с мостом, приём команд, таймер
-    // автосохранения и монитор сохранения продолжают работать: сворачивание
-    // только освобождает место на экране документа.
-    // Дополнительно пробуем уменьшить само окно плагина средствами редактора
-    // (если такой метод есть в сборке); нет метода — окно остаётся прежнего
-    // размера, панель сворачивается внутри него.
-
-    var UI_FULL_H = 0; // высота несвёрнутой панели (для возврата размера окна)
-    var UI_FULL_W = 0; // ширина несвёрнутой панели (для возврата размера окна)
-
-    // стиль свёрнутого состояния: окно лога и строка статуса скрываются
-    // правилом с !important — ensureVisibleStyle() держит их видимыми через
-    // !important, обычный inline display:none его не перекрывает
-    function ensureCollapseStyle() {
-        if (document.getElementById("collapseStyle")) return;
-        var st = document.createElement("style");
-        st.id = "collapseStyle";
-        st.textContent =
-            "body[data-r7b-collapsed=\"1\"] #log, body[data-r7b-collapsed=\"1\"] #status " +
-            "{ display: none !important; }";
-        (document.head || document.body).appendChild(st);
-    }
-
-    // полоска свёрнутой панели: только кнопка ">>" (подпись не нужна, v26.48.24)
-    function ensureCollapseStrip() {
-        var strip = document.getElementById("collapseStrip");
-        if (!strip) {
-            strip = document.createElement("div");
-            strip.id = "collapseStrip";
-            strip.style.display    = "none";
-            strip.style.alignItems = "center";
-            strip.style.gap        = BTN_GAP;
-            strip.style.width      = "100%";
-            strip.style.boxSizing  = "border-box";
-            strip.style.margin     = "0";
-
-            var btnOpen = document.createElement("button");
-            btnOpen.id = "btnExpand";
-            btnOpen.textContent = ">>";
-            btnOpen.onclick = expandPanel;
-            btnOpen.style.height    = BTN_H;
-            btnOpen.style.fontSize  = "13px";
-            btnOpen.style.padding   = "1px 10px";
-            btnOpen.style.boxSizing = "border-box";
-            strip.appendChild(btnOpen);
-
-            var panel = document.getElementById("buttons");
-            if (panel && panel.parentNode) panel.parentNode.insertBefore(strip, panel.nextSibling);
-            else document.body.appendChild(strip);
-        }
-        return strip;
-    }
-
-    // пытается изменить размер окна плагина силами редактора: перебирает
-    // доступные способы, каждый в своём try/catch. Возвращает строку с тем,
-    // что вызвано и какие ошибки получены (для лога и исследования).
-    function tryResizePluginWindow(w, h) {
-        var p = window.Asc && window.Asc.plugin;
-        if (!p) return "";
-        var done = [];
-        function attempt(name, fn) {
-            try { fn(); done.push(name); }
-            catch (e) { done.push(name + ":" + ((e && e.message) ? e.message : "ошибка")); }
-        }
-        if (typeof p.resize === "function") {
-            attempt("resize", function () { p.resize(w, h); });
-        }
-        if (typeof p.executeMethod === "function") {
-            // ResizeWindow — реальный метод окна плагина в SDK редактора
-            // (pluginMethod_ResizeWindow -> asc_onPluginWindowResize)
-            attempt("ResizeWindow[w,h]", function () { p.executeMethod("ResizeWindow", [w, h]); });
-            attempt("ResizeWindow[[w,h]]", function () { p.executeMethod("ResizeWindow", [[w, h]]); });
-            attempt("Resize", function () { p.executeMethod("Resize", [w, h]); });
-            attempt("SetFrameSize", function () { p.executeMethod("SetFrameSize", [w, h]); });
-        }
-        if (typeof p.executeCommand === "function") {
-            attempt("executeCommand(resize)", function () {
-                p.executeCommand("resize", JSON.stringify({ width: w, height: h }));
-            });
-        }
-        return done.join("; ");
-    }
-
-    // сворачивание: прячем всё, включая лог, оставляя только полоску ">>".
-    // Скрытие лога и статуса — inline с приоритетом important: CSS-правило
-    // ensureVisibleStyle() держит их видимыми тоже через !important, обычный
-    // display:none его не перебивает (v26.48.24 — по скриншоту пользователя:
-    // лог оставался чёрным).
-    function hideImportant(el) {
-        if (!el) return;
-        try { el.style.setProperty("display", "none", "important"); }
-        catch (e) { el.style.display = "none"; }
-    }
-    function showImportant(el) {
-        if (!el) return;
-        try { el.style.removeProperty("display"); }
-        catch (e) { el.style.display = ""; }
-    }
-
-    function collapsePanel() {
-        if (collapsed) return;
-        collapsed = true;
-        ensureCollapseStyle();
-        ensureCollapseStrip();
-        try { document.body.setAttribute("data-r7b-collapsed", "1"); } catch (e) {}
-        UI_FULL_H = (window.Asc && window.Asc.plugin && window.Asc.plugin.size &&
-                     window.Asc.plugin.size[1]) || 945;
-        UI_FULL_W = (window.Asc && window.Asc.plugin && window.Asc.plugin.size &&
-                     window.Asc.plugin.size[0]) || 400;
-
-        var hard = ["log", "status"];   // держатся видимыми через !important
-        for (var i = 0; i < hard.length; i++) hideImportant(document.getElementById(hard[i]));
-        var soft = ["buttons", "chkFlattenWrap", "chkHideSysWrap", "gapSettingWrap",
-                    "autoSaveSettingWrap"];
-        for (var j = 0; j < soft.length; j++) hideImportant(document.getElementById(soft[j]));
-
-        var strip = document.getElementById("collapseStrip");
-        if (strip) strip.style.display = "flex";
-
-        // проба уменьшения окна плагина: что сработало и изменилась ли высота
-        var hBefore = window.innerHeight || 0;
-        // v26.48.31: в док-режиме (isInsideMode) редактор размер панели не меняет —
-        // попытки ResizeWindow оставлены только для оконного режима.
-        var insideMode = !!(window.Asc && window.Asc.plugin && window.Asc.plugin.isInsideMode);
-        var how = insideMode ? "док-режим (размер не меняется)"
-                             : tryResizePluginWindow(120, Number(BTN_H.replace("px", "")));
-        setTimeout(function () {
-            var hAfter = window.innerHeight || 0;
-            var line = "collapse: before=" + hBefore + " after=" + hAfter +
-                       " resize=" + (how || "нет метода") +
-                       " api=" + probePluginApis();
-            log("панель свёрнута (" + line + ")", "sys");
-            // проба уходит в лог моста: читается при разборе, работает ли
-            // изменение размера окна из плагина (Rules п.4 — исследование)
-            var ws = window.__r7bridge_ws;
-            if (ws && ws.readyState === WebSocket.OPEN) sendWS(ws, { type: "collapseProbe", text: line }, "sys");
-        }, 700);
-    }
-
-    // разворачивание: возвращаем статус, лог, чекбоксы и строки настроек
-    function expandPanel() {
-        if (!collapsed) return;
-        collapsed = false;
-        try { document.body.removeAttribute("data-r7b-collapsed"); } catch (e) {}
-        var strip = document.getElementById("collapseStrip");
-        if (strip) strip.style.display = "none";
-        var ids = ["log", "status", "buttons", "chkFlattenWrap", "chkHideSysWrap",
-                   "gapSettingWrap", "autoSaveSettingWrap"];
-        for (var i = 0; i < ids.length; i++) showImportant(document.getElementById(ids[i]));
-        try { styleLog(); } catch (e) {}
-        var insideMode = !!(window.Asc && window.Asc.plugin && window.Asc.plugin.isInsideMode);
-        var how = insideMode ? "док-режим (размер не меняется)"
-                             : tryResizePluginWindow(UI_FULL_W || 400, UI_FULL_H || 945);
-        log("панель развёрнута" + (how ? " (окно: " + how + ")" : " (окно не изменено — метода нет)"), "sys");
-    }
-
-    // какие способы изменения размера доступны в этой сборке Р7 (для лога/исследования)
-    function probePluginApis() {
-        var p = window.Asc && window.Asc.plugin;
-        if (!p) return "Asc.plugin нет";
-        var parts = [];
-        parts.push("resize=" + (typeof p.resize));
-        parts.push("executeMethod=" + (typeof p.executeMethod));
-        parts.push("executeCommand=" + (typeof p.executeCommand));
-        if (p.size) parts.push("size=" + p.size.join("x"));
-        if (p.frameContentOrigin) parts.push("frameOrigin=да");
-        return parts.join(",");
     }
 
     // применяет/снимает скрытие системных строк: класс на контейнере лога
@@ -2399,3 +2222,8 @@
 // 26.48.35 (2026.11.29): кнопка "Copy Log" перенесена из наложения на лог в строку
 //   «выводить json в строку» (справа, по правой границе окна лога) — лог больше
 //   не перекрывается.
+// 26.48.36 (2026.11.29): кнопка сворачивания "<<" удалена (по заданию пользователя:
+//   в док-режиме ширина панели не меняется, нужного эффекта добиться нельзя).
+//   Вместе с кнопкой удалён весь механизм сворачивания: полоска ">>",
+//   скрытие/показ блоков, попытки ResizeWindow/Resize/SetFrameSize, диагностика
+//   collapseProbe и переменные collapsed/UI_FULL_*. Панель всегда в обычном виде.
