@@ -1,8 +1,8 @@
-// Версия 26.48.31 от 29.11.2026
+// Версия 26.48.32 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.31";
+    var PLUGIN_VERSION = "26.48.32";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -39,7 +39,13 @@
     var AUTOSAVE_STORE_KEY = "r7bridgeAutoSave";
     var autoSaveSec = AUTOSAVE_DEFAULT_SEC;
     var autoSaveTimer = null;   // идентификатор setInterval таймера автосохранения
-    var autoSaveBusy = false;   // идёт сохранение — новый тик пропускается
+    var autoSaveBusy = false;   // идёт тик — новый тик пропускается
+    // Поддержание активности документа (v26.48.32): вместо прямого Api.Save
+    // (он блокирует документ) раз в N секунд красим нижнюю правую ячейку
+    // первого листа чёрным, а на следующем тике возвращаем исходный фон —
+    // штатный механизм редактора считает документ изменённым и сохраняет его.
+    var keepAlivePaint = true;   // true — следующий тик красит чёрным, false — возвращает фон
+    var keepAliveOrig = null;    // исходный rgb фона ячейки (null — заливки не было)
     var execBusy = false;       // в документе исполняется команда — сохранение ждёт
 
     // СОСТОЯНИЕ СВОРАЧИВАНИЯ ПАНЕЛИ (v26.48.23): false — обычный вид,
@@ -1481,16 +1487,17 @@
         } catch (e) { /* хранилище недоступно — значения по умолчанию */ }
     }
 
-// ===== АВТОСОХРАНЕНИЕ ДОКУМЕНТА (v26.48.23) =====
+// ===== ПОДДЕРЖАНИЕ АКТИВНОСТИ ДОКУМЕНТА (v26.48.32) =====
     // Зачем: если документ долго не активен, редактор показывает диалог
-    // «Документ длительное время не редактировался, перезагрузите документ».
-    // Периодическое сохранение из плагина снимает эту ситуацию.
-    // Как сохраняем (см. исследование Docs_r7_api_research_Сохранение_облачного_
-    // документа_2026-11-25.md): Api.asc_Save() запускает полный forceSave
-    // (onForceSave start -> success, ~7 с); Api.Save() — запасной вариант,
-    // если asc_Save в этой сборке нет. Вызов идёт через callCommand в контексте
-    // документа, потому что плагин в песочнице Api не видит.
-
+    // «Документ длительное время не редактировался, перезагрузите документ» и
+    // не даёт работать до перезагрузки. Раньше плагин вызывал Api.Save()/
+    // Api.asc_Save(): проверено на живом документе — оба вызова не возвращают
+    // управление более 40 секунд (блокируют поток документа), поэтому плагин
+    // падал в таймаут каждые 10 секунд.
+    // Теперь прямого сохранения нет: раз в AutoSaveSec секунд плагин красит
+    // нижнюю правую ячейку ПЕРВОГО листа чёрным, а на следующем тике возвращает
+    // её исходный фон (Api.CreateNoFill, если заливки не было). Штатный механизм
+    // редактора видит изменение и сохраняет документ сам.
     // остановка таймера автосохранения
     function stopAutoSave() {
         if (autoSaveTimer) {
@@ -1506,23 +1513,25 @@
         stopAutoSave();
         if (autoSaveSec > 0) {
             autoSaveTimer = setInterval(autoSaveTick, autoSaveSec * 1000);
-            log("автосохранение включено: каждые " + autoSaveSec + " сек", "sys");
+            log("поддержание активности включено: покраска ячейки каждые " + autoSaveSec + " сек", "sys");
         } else {
-            log("автосохранение выключено (0 сек)", "sys");
+            log("поддержание активности выключено (0 сек)", "sys");
         }
     }
 
-    // один тик автосохранения: если в документе уже исполняется команда или
-    // идёт предыдущее сохранение — тик пропускается (у плагина один слот
-    // исполнения). Иначе в контексте документа вызывается Api.asc_Save()
-    // (запасной — Api.Save()); результат пишется в лог как сервисная строка.
+    // Один тик поддержания активности документа: если занят исполнитель или
+    // идёт предыдущий тик — пропуск. Иначе в контексте документа берётся ПЕРВЫЙ
+    // лист, вычисляется самая нижняя правая ячейка использованного диапазона и
+    // красится чёрным (фаза 1) либо восстанавливается её исходный фон (фаза 2).
+    // Смена заливки помечает документ изменённым — редактор сохраняет его сам.
+    // Прямые Api.Save()/Api.asc_Save() НЕ вызываются: они блокируют документ.
     function autoSaveTick() {
         if (autoSaveBusy || execBusy) {
-            log("автосохранение: пропуск (занят исполнитель или идёт сохранение)", "sys");
+            log("активность: пропуск (занят исполнитель или идёт предыдущий тик)", "sys");
             return;
         }
         if (!window.Asc || !window.Asc.plugin || !window.Asc.plugin.callCommand) {
-            log("автосохранение: callCommand недоступен — сохранение не выполнено", "syserr");
+            log("активность: callCommand недоступен — тик не выполнен", "syserr");
             return;
         }
         autoSaveBusy = true;
@@ -1531,27 +1540,52 @@
             if (done) return;
             done = true;
             autoSaveBusy = false;
-            log("автосохранение: " + text, kind || "sys");
+            log("активность: " + text, kind || "sys");
         };
         var timer = setTimeout(function () {
-            finish("документ не ответил за " + (EXEC_TIMEOUT_MS / 1000) + " сек — сохранение не подтверждено", "syserr");
+            finish("документ не ответил за " + (EXEC_TIMEOUT_MS / 1000) + " сек — тик не подтверждён", "syserr");
         }, EXEC_TIMEOUT_MS);
         try {
+            var phase = keepAlivePaint ? "1" : "0";
+            var orig  = (keepAliveOrig === null || keepAliveOrig === undefined) ? "null" : String(keepAliveOrig);
             var fn = new Function(
                 "try {" +
-                "  if (typeof Api.asc_Save === 'function') { Api.asc_Save(); return 'asc_Save'; }" +
-                "  Api.Save(); return 'Save';" +
-                "} catch (e) { return 'error: ' + String(e && e.message ? e.message : e); }");
+                "  var sheet = Api.GetSheets()[0];" +
+                "  var used = sheet.GetUsedRange();" +
+                "  var rows = used.GetRows().GetCount(), cols = used.GetCols().GetCount();" +
+                "  var lastRow = used.GetRow() + rows - 1;" +
+                "  var lastCol = used.GetCol() + cols - 1;" +
+                "  var cell = sheet.GetRangeByNumber(lastRow - 1, lastCol - 1);" +
+                "  var phase = " + phase + ";" +
+                "  if (phase === 1) {" +
+                "    var o = null;" +
+                "    try { var f = cell.GetFillColor(); if (f && f.color && typeof f.color.rgb === \"number\") o = f.color.rgb; } catch (e1) {}" +
+                "    cell.SetFillColor(Api.CreateColorFromRGB(0, 0, 0));" +
+                "    return JSON.stringify({phase: 1, r: lastRow, c: lastCol, orig: o});" +
+                "  }" +
+                "  var org = " + orig + ";" +
+                "  if (org === null) { cell.SetFillColor(Api.CreateNoFill()); }" +
+                "  else { cell.SetFillColor(Api.CreateColorFromRGB((org >> 16) & 255, (org >> 8) & 255, org & 255)); }" +
+                "  return JSON.stringify({phase: 0, r: lastRow, c: lastCol});" +
+                "} catch (e) { return \"error: \" + String(e && e.message ? e.message : e); }");
             window.Asc.plugin.callCommand(fn, false, true, function (res) {
                 clearTimeout(timer);
                 var r = String(res);
-                if (r.indexOf("error:") === 0) finish("ошибка сохранения — " + r, "syserr");
-                else if (r === "asc_Save" || r === "Save") finish("документ сохранён (" + r + ")");
-                else finish("ответ документа: " + r);
+                if (r.indexOf("error:") === 0) { finish("ошибка — " + r, "syserr"); return; }
+                var o = null;
+                try { o = JSON.parse(r); } catch (e) { finish("ответ документа: " + r.slice(0, 120)); return; }
+                if (o && o.phase === 1) {
+                    keepAliveOrig = (o.orig === null || o.orig === undefined) ? null : o.orig;
+                    keepAlivePaint = false;
+                    finish("ячейка R" + o.r + "C" + o.c + " покрашена (документ помечен изменённым)");
+                } else {
+                    keepAlivePaint = true;
+                    finish("ячейка R" + ((o && o.r) || "?") + "C" + ((o && o.c) || "?") + " — фон восстановлен");
+                }
             });
         } catch (e) {
             clearTimeout(timer);
-            finish("сбой запуска сохранения: " + e.message, "syserr");
+            finish("сбой тика: " + e.message, "syserr");
         }
     }
 
@@ -2268,3 +2302,11 @@
 //   isInsideMode: true). В док-режиме размер панели меняет только редактор,
 //   поэтому попытки ResizeWindow выполняются лишь в оконном режиме;
 //   сворачивание в док-режиме прячет содержимое, оставляя полоску ">>".
+// 26.48.32 (2026.11.29): автосохранение заменено «поддержанием активности».
+//   Проверено на живом документе: Api.Save() и Api.asc_Save() не возвращают
+//   управление более 40 с (блокируют поток документа), из-за чего автосохранение
+//   падало в таймаут каждые 10 с. Решение (по предложению пользователя): раз в
+//   AutoSaveSec секунд красить нижнюю правую ячейку ПЕРВОГО листа чёрным, а на
+//   следующем тике возвращать исходный фон (Api.CreateNoFill, если заливки не
+//   было). Штатный механизм редактора помечает документ изменённым и сохраняет
+//   его сам. Прямые вызовы сохранения удалены.
