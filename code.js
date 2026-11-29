@@ -1,8 +1,8 @@
-// Версия 26.48.26 от 29.11.2026
+// Версия 26.48.27 от 29.11.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.48.26";
+    var PLUGIN_VERSION = "26.48.27";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Код подключения к мосту (v26.48.19): персональный для этой машины, его
@@ -1624,6 +1624,10 @@
             attempt("resize", function () { p.resize(w, h); });
         }
         if (typeof p.executeMethod === "function") {
+            // ResizeWindow — реальный метод окна плагина в SDK редактора
+            // (pluginMethod_ResizeWindow -> asc_onPluginWindowResize)
+            attempt("ResizeWindow[w,h]", function () { p.executeMethod("ResizeWindow", [w, h]); });
+            attempt("ResizeWindow[[w,h]]", function () { p.executeMethod("ResizeWindow", [[w, h]]); });
             attempt("Resize", function () { p.executeMethod("Resize", [w, h]); });
             attempt("SetFrameSize", function () { p.executeMethod("SetFrameSize", [w, h]); });
         }
@@ -2237,3 +2241,9 @@
 //   пробел (4 px): у полей «Мин между командами, сек:» и «Авто сохранение, сек:»
 //   задан marginLeft вместо нулевого отступа — раньше цифры стояли впритык к
 //   двоеточию, зазор давал только gap контейнера (v26.48.7 убирал этот отступ).
+// 26.48.27 (2026.11.29): исследование изменения ширины панели плагина.
+//   В SDK редактора найден метод окна pluginMethod_ResizeWindow
+//   (sdkjs: pluginMethod_ResizeWindow -> sendEvent("asc_onPluginWindowResize")),
+//   а в web-apps — onPluginWindowResize -> customPluginsDlg[id].setInnerSize(w,h).
+//   Добавлены попытки executeMethod("ResizeWindow", [w,h]) и [[w,h]]; результат
+//   (intoWidth/innerHeight до и после) уходит в лог моста строкой collapseProbe.
