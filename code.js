@@ -1,8 +1,8 @@
-// Версия 26.49.2 от 30.11.2026
+// Версия 26.49.3 от 01.12.2026
 // Название файла при выдаче в чат code.js
 
 (function (window, undefined) {
-    var PLUGIN_VERSION = "26.49.2";
+    var PLUGIN_VERSION = "26.49.3";
     var BRIDGE_HTTP = "http://127.0.0.1:8791";
     var BRIDGE_WS   = "ws://127.0.0.1:8791/";
     // Маячок активности в мост (v26.49.2): пишет в лог моста факт покраски ячейки,
@@ -1583,7 +1583,7 @@
         if (!autoSaveAllowed) { return; }
         if (autoSaveBusy || execBusy) {
             log("активность: пропуск (занят исполнитель или идёт предыдущий тик)", "sys");
-            bridgeMark("paint-skip", (currentDocName || "?") + " | занят исполнитель");
+
             return;
         }
         if (!window.Asc || !window.Asc.plugin || !window.Asc.plugin.callCommand) {
@@ -1597,7 +1597,7 @@
             done = true;
             autoSaveBusy = false;
             log("активность: " + text, kind || "sys");
-            bridgeMark(kind === "syserr" ? "paint-err" : "paint", (currentDocName || "?") + " | " + text);
+            if (kind === "syserr") bridgeMark("paint-err", (currentDocName || "?") + " | " + text);
         };
         var timer = setTimeout(function () {
             finish("документ не ответил за " + (EXEC_TIMEOUT_MS / 1000) + " сек — тик не подтверждён", "syserr");
@@ -2321,5 +2321,7 @@
 // 26.48.63 (30.11.2026): комментарии приведены к текущим именам файлов настроек (R7BridgeConf.json / PluginConf.json), поведение не менялось.
 // 26.48.64 (30.11.2026): Поднята версия плагина в связи с изменением "inject.js"/"manifest.json".
 // 26.49.1 (30.11.2026): Поднята версия плагина в связи с изменением "inject.js"/"manifest.json" (переход на нумерацию 49-й недели).
+// 26.49.3 (01.12.2026): успешные маячки активности убраны (в логе только paint-err),
+//   сохранение пишет мост одной строкой на документ.
 // 26.49.2 (30.11.2026): маячки активности в лог моста: paint / paint-err / paint-skip
 //   (видно, выполняется ли покраска ячейки при поддержании активности документа).
